@@ -7,7 +7,10 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -240,51 +243,39 @@ public class FoodList {
         LinearLayout results=a.col();
         c.addView(results);
         final int COLS=4;
-        Runnable renderResults=()->{
-            results.removeAllViews();
+        // Performance (v1.8): render in pages of 60 cards and load more
+        // as the user scrolls. Building all 1,259 cards (~6,000 views)
+        // at once froze the screen for seconds on every open/keystroke.
+        final int PAGE=60;
+        final List<String[]> filtered=new ArrayList<>();
+        final int[] shown={0};
+        final String[] lastCat={null};
+        final LinearLayout[] gridRow={null};
+        final int[] inRow={0};
+        final View[] loadMoreBtn={null};
+        final Runnable[] appendChunk=new Runnable[1];
+        appendChunk[0]=()->{
+            if(loadMoreBtn[0]!=null){ results.removeView(loadMoreBtn[0]); loadMoreBtn[0]=null; }
             String q=search.getText().toString().trim();
-            List<String[]> filtered=new ArrayList<>();
-            if(q.isEmpty()){
-                for(String[] f:FoodData.ITEMS){
-                    if(!selectedCat[0].isEmpty()&&!f[0].equals(selectedCat[0])) continue;
-                    filtered.add(f);
-                }
-            }else{
-                // Live partial search: prefix matches first, then word
-                // prefix, then contains; small spelling differences and
-                // Banglish spellings tolerated (see FoodSearch).
-                List<int[]> scored=new ArrayList<>();
-                for(int i=0;i<FoodData.ITEMS.length;i++){
-                    String[] f=FoodData.ITEMS[i];
-                    if(!selectedCat[0].isEmpty()&&!f[0].equals(selectedCat[0])) continue;
-                    int r=FoodSearch.rank(q,f[1],f[2],f[3]);
-                    if(r!=FoodSearch.NO_MATCH) scored.add(new int[]{r,i});
-                }
-                scored.sort((x,y)->x[0]!=y[0]?Integer.compare(x[0],y[0])
-                                             :Integer.compare(x[1],y[1]));
-                for(int[] s:scored) filtered.add(FoodData.ITEMS[s[1]]);
-            }
-            int serial=0;
-            String lastCat=null;
-            LinearLayout gridRow=null;
-            int inRow=0;
-            for(String[] f:filtered){
-                serial++;
-                if(selectedCat[0].isEmpty()&&q.isEmpty()&&!f[0].equals(lastCat)){
-                    lastCat=f[0];
-                    gridRow=null; inRow=0;
+            int end=Math.min(filtered.size(),shown[0]+PAGE);
+            for(int idx=shown[0];idx<end;idx++){
+                String[] f=filtered.get(idx);
+                int serial=idx+1;
+                if(selectedCat[0].isEmpty()&&q.isEmpty()&&!f[0].equals(lastCat[0])){
+                    lastCat[0]=f[0];
+                    gridRow[0]=null; inRow[0]=0;
                     a.gap(results,10);
                     results.addView(a.tv(FoodData.catEmoji(f[0])+" "
                         +FoodData.catName(a,f[0]),14.5f,true,a.ACCENT2));
                     a.gap(results,4);
                 }
-                if(gridRow==null||inRow>=COLS){
-                    gridRow=a.row();
-                    gridRow.setGravity(Gravity.TOP);
+                if(gridRow[0]==null||inRow[0]>=COLS){
+                    gridRow[0]=a.row();
+                    gridRow[0].setGravity(Gravity.TOP);
                     LinearLayout.LayoutParams rp=a.lpW(); rp.bottomMargin=a.dp(5);
-                    gridRow.setLayoutParams(rp);
-                    results.addView(gridRow);
-                    inRow=0;
+                    gridRow[0].setLayoutParams(rp);
+                    results.addView(gridRow[0]);
+                    inRow[0]=0;
                 }
                 final String[] food=f;
                 LinearLayout cell=a.col();
@@ -292,8 +283,8 @@ public class FoodList {
                 cell.setBackground(a.roundBg(a.BG,a.BORDER,10));
                 a.pad(cell,3,5,3,5);
                 LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1f);
-                cp.leftMargin=a.dp(inRow==0?0:2);
-                cp.rightMargin=a.dp(inRow==COLS-1?0:2);
+                cp.leftMargin=a.dp(inRow[0]==0?0:2);
+                cp.rightMargin=a.dp(inRow[0]==COLS-1?0:2);
                 cell.setLayoutParams(cp);
                 TextView serialTv=a.tv(HealthFeatures.num(a,serial),8.5f,true,a.MUTED);
                 serialTv.setGravity(Gravity.CENTER);
@@ -314,23 +305,57 @@ public class FoodList {
                 kcal.setGravity(Gravity.CENTER);
                 cell.addView(kcal);
                 cell.setOnClickListener(v->a.go("fooddetail",food[1]));
-                gridRow.addView(cell);
-                inRow++;
-                boolean lastOfCat=serial==filtered.size()
+                gridRow[0].addView(cell);
+                inRow[0]++;
+                boolean lastOfCat=idx==filtered.size()-1
                     ||(selectedCat[0].isEmpty()&&q.isEmpty()
-                        &&!filtered.get(serial)[0].equals(f[0]));
+                        &&!filtered.get(idx+1)[0].equals(f[0]));
                 if(lastOfCat){
-                    while(inRow<COLS){
+                    while(inRow[0]<COLS){
                         View spacer=new View(a);
                         LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(0,1,1f);
-                        sp.leftMargin=a.dp(inRow==0?0:2);
-                        sp.rightMargin=a.dp(inRow==COLS-1?0:2);
+                        sp.leftMargin=a.dp(inRow[0]==0?0:2);
+                        sp.rightMargin=a.dp(inRow[0]==COLS-1?0:2);
                         spacer.setLayoutParams(sp);
-                        gridRow.addView(spacer);
-                        inRow++;
+                        gridRow[0].addView(spacer);
+                        inRow[0]++;
                     }
-                    gridRow=null; inRow=0;
+                    gridRow[0]=null; inRow[0]=0;
                 }
+            }
+            shown[0]=end;
+            if(shown[0]<filtered.size()){
+                Button more=a.btn(a.t("আরও খাবার দেখুন (","Show more foods (")
+                    +HealthFeatures.num(a,filtered.size()-shown[0])
+                    +a.t("টি বাকি)"," left)"),false);
+                more.setOnClickListener(v->appendChunk[0].run());
+                loadMoreBtn[0]=more;
+                a.gap(results,6);
+                results.addView(more,a.lpW());
+            }
+        };
+        Runnable renderResults=()->{
+            results.removeAllViews();
+            filtered.clear(); shown[0]=0; lastCat[0]=null;
+            gridRow[0]=null; inRow[0]=0; loadMoreBtn[0]=null;
+            String q=search.getText().toString().trim();
+            if(q.isEmpty()){
+                for(String[] f:FoodData.ITEMS){
+                    if(!selectedCat[0].isEmpty()&&!f[0].equals(selectedCat[0])) continue;
+                    filtered.add(f);
+                }
+            }else{
+                FoodSearch.Prepared pq=FoodSearch.prepare(q);
+                List<int[]> scored=new ArrayList<>();
+                for(int i=0;i<FoodData.ITEMS.length;i++){
+                    String[] f=FoodData.ITEMS[i];
+                    if(!selectedCat[0].isEmpty()&&!f[0].equals(selectedCat[0])) continue;
+                    int r=FoodSearch.rank(pq,f[1],f[2],f[3]);
+                    if(r!=FoodSearch.NO_MATCH) scored.add(new int[]{r,i});
+                }
+                scored.sort((x,y)->x[0]!=y[0]?Integer.compare(x[0],y[0])
+                                             :Integer.compare(x[1],y[1]));
+                for(int[] sc:scored) filtered.add(FoodData.ITEMS[sc[1]]);
             }
             countTv.setText(a.t("মোট ","")+HealthFeatures.num(a,filtered.size())
                 +a.t("টি খাবার"," foods"));
@@ -338,7 +363,22 @@ public class FoodList {
                 results.addView(a.tv(a.t("কিছু পাওয়া যায়নি — অন্য নামে খুঁজুন (বাংলা, English বা Scientific নাম)।",
                     "Nothing found — try another name (Bangla, English or scientific)."),
                     13,false,a.MUTED));
+            else appendChunk[0].run();
         };
+        // Auto-load the next page near the bottom of the screen scroll.
+        results.post(()->{
+            android.view.ViewParent vp=results.getParent();
+            while(vp!=null&&!(vp instanceof ScrollView)) vp=vp.getParent();
+            if(vp instanceof ScrollView){
+                ScrollView sv=(ScrollView)vp;
+                sv.setOnScrollChangeListener((v,sx,sy,osx,osy)->{
+                    View child=sv.getChildAt(0);
+                    if(child!=null&&shown[0]<filtered.size()
+                            &&sy+sv.getHeight()>=child.getHeight()-a.dp(600))
+                        appendChunk[0].run();
+                });
+            }
+        });
         List<String[]> chipDefs=new ArrayList<>();
         chipDefs.add(new String[]{"",a.t("সব","All")});
         for(String[] cat:FoodData.CATS)
@@ -368,15 +408,21 @@ public class FoodList {
             chips.addView(chip);
         }
         renderResults.run();
+        final Handler searchHandler=new Handler(Looper.getMainLooper());
+        final Runnable[] pendingSearch={null};
         search.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c2,int af){}
             public void onTextChanged(CharSequence s,int st,int b,int c2){}
-            public void afterTextChanged(Editable e){ renderResults.run(); }
+            public void afterTextChanged(Editable e){
+                if(pendingSearch[0]!=null) searchHandler.removeCallbacks(pendingSearch[0]);
+                pendingSearch[0]=renderResults;
+                searchHandler.postDelayed(renderResults,150);
+            }
         });
-        a.gap(c,8);
-        c.addView(a.tv(a.t("ক্যালোরি আনুমানিক — রান্না ও পরিবেশন অনুযায়ী কম-বেশি হতে পারে। Source: USDA FoodData Central ও সাধারণ পুষ্টি তালিকা।",
-            "Calories are approximate — cooking and serving sizes vary. Source: USDA FoodData Central and standard nutrition tables."),
+        c.addView(a.tv(a.t("ক্যালোরি আনুমানিক — রান্না ও পরিবেশন অনুযায়ী কম-বেশি হতে পারে।",
+            "Calories are approximate — cooking and serving sizes vary."),
             11.5f,false,a.MUTED));
+        a.sourceLine(c,"USDA FoodData Central ও সাধারণ পুষ্টি তালিকা");
     }
 
     static void detailRow(MainActivity a,LinearLayout c,String label,String value){
@@ -452,13 +498,12 @@ public class FoodList {
         // USDA / standard South-Asian nutrition tables.
         boolean natural=f[0].equals("veg")||f[0].equals("fruit")
             ||f[0].equals("fish")||f[0].equals("dal");
-        c.addView(a.tv(a.t(natural
-                ?"মানগুলো আনুমানিক — রান্না ও পরিবেশন অনুযায়ী কম-বেশি হতে পারে।\nSource: Bangladesh Food Composition Table (INFS, ঢাকা বিশ্ববিদ্যালয়) ও USDA FoodData Central।"
-                :"মানগুলো আনুমানিক — রান্না ও পরিবেশন অনুযায়ী কম-বেশি হতে পারে।\nSource: USDA FoodData Central ও সাধারণ দক্ষিণ-এশীয় পুষ্টি তালিকা।",
-            natural
-                ?"Values are approximate — cooking and serving sizes vary.\nSource: Bangladesh Food Composition Table (INFS, University of Dhaka) and USDA FoodData Central."
-                :"Values are approximate — cooking and serving sizes vary.\nSource: USDA FoodData Central and standard South-Asian nutrition tables."),
+        c.addView(a.tv(a.t("মানগুলো আনুমানিক — রান্না ও পরিবেশন অনুযায়ী কম-বেশি হতে পারে।",
+            "Values are approximate — cooking and serving sizes vary."),
             11.5f,false,a.MUTED));
+        a.sourceLine(c,natural
+            ?"Bangladesh Food Composition Table (INFS, ঢাকা বিশ্ববিদ্যালয়) ও USDA FoodData Central"
+            :"USDA FoodData Central ও সাধারণ দক্ষিণ-এশীয় পুষ্টি তালিকা");
         a.gap(c,12);
         final String[] food=f;
         Button add=a.btn(a.t("➕ আজকে খেয়েছি যোগ করুন","➕ Add to Today's Food"),true);

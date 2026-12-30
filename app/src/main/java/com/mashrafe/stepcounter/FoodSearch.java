@@ -3,7 +3,9 @@ package com.mashrafe.stepcounter;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Live partial food search (user request 2026-12-30): typing the first
@@ -20,6 +22,43 @@ import java.util.Locale;
 public class FoodSearch {
 
     public static final int NO_MATCH = Integer.MAX_VALUE;
+
+    // Performance (v1.8): normalized/folded/word forms of every food name
+    // are cached after first use, and the query is prepared ONCE per
+    // search instead of being re-normalized for all 1,259 foods on every
+    // keystroke (that was a major source of typing lag).
+    private static final Map<String,String> NORM_CACHE=new HashMap<>();
+    private static final Map<String,String> FOLD_CACHE=new HashMap<>();
+    private static final Map<String,List<String>> WORDS_CACHE=new HashMap<>();
+    static String normCached(String s){
+        String r=NORM_CACHE.get(s);
+        if(r==null){ r=normalize(s); NORM_CACHE.put(s,r); }
+        return r;
+    }
+    static String foldCached(String s){
+        String r=FOLD_CACHE.get(s);
+        if(r==null){ r=fold(s); FOLD_CACHE.put(s,r); }
+        return r;
+    }
+    static List<String> wordsCached(String s){
+        List<String> r=WORDS_CACHE.get(s);
+        if(r==null){ r=words(s); WORDS_CACHE.put(s,r); }
+        return r;
+    }
+
+    /** A query prepared once, then ranked against many foods cheaply. */
+    static final class Prepared {
+        final List<String> variants=new ArrayList<>();
+        final List<String> folded=new ArrayList<>();
+        final boolean empty;
+        Prepared(String query){
+            String q=normalize(query);
+            empty=q.isEmpty();
+            if(empty) return;
+            for(String v:queryVariants(q)){ variants.add(v); folded.add(fold(v)); }
+        }
+    }
+    static Prepared prepare(String query){ return new Prepared(query); }
 
     // Common Banglish spellings -> a name that exists in the database.
     private static final String[][] ALIASES = {
@@ -99,7 +138,7 @@ public class FoodSearch {
         List<String> out = new ArrayList<>();
         if (s == null) return out;
         for (String w : s.split("[\\s\\-/(),]+")) {
-            String n = normalize(w);
+            String n = normCached(w);
             if (!n.isEmpty()) out.add(n);
         }
         return out;
@@ -112,7 +151,7 @@ public class FoodSearch {
         if (q.length() >= 2) {
             for (String[] a : ALIASES) {
                 if (a[0].startsWith(q) || q.startsWith(a[0])) {
-                    String t = normalize(a[1]);
+                    String t = normCached(a[1]);
                     if (!out.contains(t)) out.add(t);
                 }
             }
@@ -152,17 +191,22 @@ public class FoodSearch {
      * names: Bangla, English, scientific (any may be empty/null).
      */
     static int rank(String query, String... names) {
-        String q = normalize(query);
-        if (q.isEmpty()) return 0;
+        return rank(prepare(query), names);
+    }
+
+    static int rank(Prepared pq, String... names) {
+        if (pq.empty) return 0;
+        String q = pq.variants.get(0);
         int best = NO_MATCH;
-        for (String variant : queryVariants(q)) {
+        for (int vi = 0; vi < pq.variants.size(); vi++) {
+            String variant = pq.variants.get(vi);
             boolean alias = !variant.equals(q);
-            String qf = fold(variant);
+            String qf = pq.folded.get(vi);
             for (String name : names) {
                 if (name == null || name.isEmpty()) continue;
-                String n = normalize(name);
+                String n = normCached(name);
                 if (n.isEmpty()) continue;
-                String nf = fold(n);
+                String nf = foldCached(n);
                 int tier;
                 if (n.equals(variant)) tier = 0;
                 else if (n.startsWith(variant)) tier = 1;
@@ -174,8 +218,6 @@ public class FoodSearch {
                 else if (variant.length() >= 4 && fuzzyWord(name, variant)) tier = 7;
                 else if (variant.length() >= 3 && isSubsequence(variant, n)) tier = 8;
                 else continue;
-                // Alias hits rank just below direct hits of the same kind,
-                // shorter names first within a tier.
                 int score = tier * 1000 + (alias ? 400 : 0)
                         + Math.min(399, Math.abs(n.length() - variant.length()));
                 if (score < best) best = score;
@@ -185,19 +227,19 @@ public class FoodSearch {
     }
 
     private static boolean wordStartsWith(String name, String q) {
-        for (String w : words(name)) if (w.startsWith(q)) return true;
+        for (String w : wordsCached(name)) if (w.startsWith(q)) return true;
         return false;
     }
 
     private static boolean wordStartsWithFolded(String name, String qf) {
-        for (String w : words(name)) if (fold(w).startsWith(qf)) return true;
+        for (String w : wordsCached(name)) if (foldCached(w).startsWith(qf)) return true;
         return false;
     }
 
     /** One typo (two for long queries) against a word or its prefix. */
     private static boolean fuzzyWord(String name, String q) {
         int max = q.length() >= 7 ? 2 : 1;
-        for (String w : words(name)) {
+        for (String w : wordsCached(name)) {
             if (editDistance(q, w, max) <= max) return true;
             for (int len = Math.max(1, q.length() - max);
                  len <= Math.min(w.length(), q.length() + max); len++) {

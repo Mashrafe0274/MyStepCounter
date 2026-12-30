@@ -132,7 +132,9 @@ public class Db extends SQLiteOpenHelper {
     }
 
     public static String today(){ return fmt(new Date()); }
-    public static String fmt(Date d){ return new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(d); }
+    private static final ThreadLocal<SimpleDateFormat> FMT=
+        ThreadLocal.withInitial(()->new SimpleDateFormat("yyyy-MM-dd",Locale.US));
+    public static String fmt(Date d){ return FMT.get().format(d); }
     public static String offsetDay(int off){
         Calendar c=Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR,off); return fmt(c.getTime());
     }
@@ -244,8 +246,20 @@ public class Db extends SQLiteOpenHelper {
     }
 
     public synchronized List<Day> lastDays(int n){
+        // One range query instead of n separate day() queries.
+        Map<String,Day> byDate=new HashMap<>();
+        Cursor cur=getReadableDatabase().rawQuery(
+            "SELECT "+DAY_COLS+" FROM days WHERE date>=? AND date<=?",
+            new String[]{offsetDay(-(n-1)),today()});
+        while(cur.moveToNext()){ Day d=readDay(cur); byDate.put(d.date,d); }
+        cur.close();
         List<Day> out=new ArrayList<>();
-        for(int i=n-1;i>=0;i--) out.add(day(offsetDay(-i)));
+        for(int i=n-1;i>=0;i--){
+            String date=offsetDay(-i);
+            Day d=byDate.get(date);
+            if(d==null) d=new Day(date,0,0,0,0);
+            out.add(d);
+        }
         return out;
     }
     public synchronized List<Day> allDaysDesc(){
@@ -328,11 +342,19 @@ public class Db extends SQLiteOpenHelper {
     }
 
     public synchronized int streak(int goal){
+        // One query for the whole window instead of a query per day.
+        Map<String,Day> byDate=new HashMap<>();
+        Cursor cur=getReadableDatabase().rawQuery(
+            "SELECT "+DAY_COLS+" FROM days WHERE date>=?",
+            new String[]{offsetDay(-3650)});
+        while(cur.moveToNext()){ Day d=readDay(cur); byDate.put(d.date,d); }
+        cur.close();
+        Day td=byDate.get(today());
+        int start=(td!=null&&td.metGoal(goal))?0:1;
         int s=0;
-        // today counts if goal met; otherwise start from yesterday
-        int start = day(today()).metGoal(goal) ? 0 : 1;
         for(int i=start;i<3650;i++){
-            if(day(offsetDay(-i)).metGoal(goal)) s++; else break;
+            Day d=byDate.get(offsetDay(-i));
+            if(d!=null&&d.metGoal(goal)) s++; else break;
         }
         return s;
     }

@@ -429,6 +429,20 @@ public class HealthFeatures {
             +(sex.equals("male")?5:-161);
     }
 
+    // Scientific-name lookup cached once (was a 1,259-row scan per food
+    // per keystroke).
+    private static java.util.Map<String,String> sciCache=null;
+    static String sciName(String bn,String en){
+        if(sciCache==null){
+            sciCache=new java.util.HashMap<>();
+            for(String[] d:FoodData.ITEMS){
+                sciCache.put(d[1],d[3]); sciCache.put(d[2],d[3]);
+            }
+        }
+        String v=sciCache.get(bn);
+        if(v==null) v=sciCache.get(en);
+        return v==null?"":v;
+    }
     static void screenFood(MainActivity a,LinearLayout root){
         Db db=Db.get(a);
         double eaten=db.foodKcalOn(Db.today());
@@ -465,9 +479,10 @@ public class HealthFeatures {
             c.addView(a.tv(a.t("হেঁটে আজ খরচ: প্রায় ","Burned by walking today: about ")
                 +num(a,String.valueOf(Math.round(burned)))+" kcal",13,false,a.TEXT));
         a.gap(c,6);
-        c.addView(a.tv(a.t("খাবারের ক্যালোরি আনুমানিক — রান্না অনুযায়ী কম-বেশি হতে পারে। Source: USDA FoodData Central ও সাধারণ পুষ্টি তালিকা।",
-            "Food calories are approximate — home cooking varies. Source: USDA FoodData Central and standard nutrition tables."),
+        c.addView(a.tv(a.t("খাবারের ক্যালোরি আনুমানিক — রান্না অনুযায়ী কম-বেশি হতে পারে।",
+            "Food calories are approximate — home cooking varies."),
             11.5f,false,a.MUTED));
+        a.sourceLine(c,"USDA FoodData Central ও সাধারণ পুষ্টি তালিকা");
 
         // today's log
         List<Db.FoodEntry> log=db.foodOn(Db.today());
@@ -511,6 +526,7 @@ public class HealthFeatures {
             // contains, small spelling differences tolerated. Built-in
             // foods also match their scientific name from FoodData.
             List<Object[]> hits=new ArrayList<>(); // {rank, order, foodOrCustom}
+            FoodSearch.Prepared pq=FoodSearch.prepare(q);
             int order=0;
             for(String[] f:FOODS){
                 order++;
@@ -518,16 +534,14 @@ public class HealthFeatures {
                     if(hits.size()<25) hits.add(new Object[]{0,order,f});
                     continue;
                 }
-                String sci="";
-                for(String[] d:FoodData.ITEMS)
-                    if(d[1].equals(f[0])||d[2].equals(f[1])){ sci=d[3]; break; }
-                int r=FoodSearch.rank(q,f[0],f[1],sci);
+                String sci=sciName(f[0],f[1]);
+                int r=FoodSearch.rank(pq,f[0],f[1],sci);
                 if(r!=FoodSearch.NO_MATCH) hits.add(new Object[]{r,order,f});
             }
             for(Db.CustomFood cf:db.customFoods()){
                 order++;
                 if(q.isEmpty()){ hits.add(new Object[]{0,order,cf}); continue; }
-                int r=FoodSearch.rank(q,cf.name);
+                int r=FoodSearch.rank(pq,cf.name);
                 if(r!=FoodSearch.NO_MATCH) hits.add(new Object[]{r,order,cf});
             }
             if(!q.isEmpty())
@@ -564,10 +578,14 @@ public class HealthFeatures {
                     "Nothing found — add a custom food."),13,false,a.MUTED));
         };
         renderResults.run();
+        final android.os.Handler sh=new android.os.Handler(android.os.Looper.getMainLooper());
         search.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c2,int af){}
             public void onTextChanged(CharSequence s,int st,int b,int c2){}
-            public void afterTextChanged(Editable e){ renderResults.run(); }
+            public void afterTextChanged(Editable e){
+                sh.removeCallbacks(renderResults);
+                sh.postDelayed(renderResults,150);
+            }
         });
         a.gap(sc,8);
         Button custom=a.btn(a.t("⭐ নিজের খাবার যোগ করুন","⭐ Add Custom Food"),false);

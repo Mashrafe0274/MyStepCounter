@@ -76,17 +76,35 @@ public class MainActivity extends Activity {
     boolean themeDark=true;
     boolean searchFocus=false;
     int metronomeGen=0, breathingGen=0;
+    // Performance caches (v1.8): density/text-scale/typefaces/avatar are
+    // read/decoded once, not for every TextView and every render.
+    float cachedDensity=0, cachedTextScale=1f;
+    Typeface fontNormal=null, fontBold=null;
+    String cachedAvatarUri=null;
+    android.graphics.Bitmap cachedAvatarBmp=null, cachedDevBmp=null;
+    View rootView=null, drawerOverlay=null;
+    String lastHomeSig="";
     int dialogStyle(){ return themeDark?R.style.DialogAnim:R.style.DialogAnimLight; }
     int iconBg(){ return Color.parseColor(themeDark?"#0A3D24":"#DCFCE7"); }
 
     SharedPreferences sp(){ return Prefs.sp(this); }
     boolean bn(){ return Prefs.bn(this); }
     String t(String bn,String en){ return bn()?bn:en; }
-    int dp(float v){ return Math.round(v*getResources().getDisplayMetrics().density); }
-    float ts(float v){ return v*Prefs.textScale(this); }
+    int dp(float v){ if(cachedDensity==0) cachedDensity=getResources().getDisplayMetrics().density;
+        return Math.round(v*cachedDensity); }
+    float ts(float v){ return v*cachedTextScale; }
 
+    void refreshUiCache(){
+        cachedDensity=getResources().getDisplayMetrics().density;
+        cachedTextScale=Prefs.textScale(this);
+        String fam=sp().getString("font","sans");
+        String family=fam.equals("serif")?"serif":fam.equals("rounded")?"sans-serif-rounded":"sans-serif";
+        fontNormal=Typeface.create(family,Typeface.NORMAL);
+        fontBold=Typeface.create(family,Typeface.BOLD);
+    }
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
+        refreshUiCache();
         // Walking/step counting is AUTOMATIC (user rule 2026-12-30): no
         // button to click. If the Physical Activity permission is already
         // granted, counting starts by itself; if not, a friendly Bangla
@@ -168,8 +186,20 @@ public class MainActivity extends Activity {
             @Override public void run(){
                 if(!resumed){ refreshChain=false; return; }
                 tickActiveSessions();
-                if(screen.equals("home")||screen.equals("quick")
-                        ||screen.equals("running")||screen.equals("walking")) render();
+                // Performance: do NOT rebuild the whole screen every
+                // second (that blocked taps). Home re-renders only when
+                // steps/pause/goal/minute actually change; session
+                // screens only while a session timer is running.
+                if(screen.equals("home")){
+                    Db.Day td=Db.get(MainActivity.this).day(Db.today());
+                    String sig=td.steps+"|"+Prefs.paused(MainActivity.this)+"|"
+                        +Prefs.goal(MainActivity.this)+"|"
+                        +Calendar.getInstance().get(Calendar.MINUTE);
+                    if(!sig.equals(lastHomeSig)){ lastHomeSig=sig; render(); }
+                }else if(screen.equals("running")||screen.equals("walking")){
+                    String kind=screen.equals("running")?"run":"walk";
+                    if(sp().getLong(kind+"_start_ts",0)>0) render();
+                }
                 handler.postDelayed(this,1000);
             }
         },1000);
@@ -374,6 +404,7 @@ public class MainActivity extends Activity {
         if(!s.equals("guides")) breathingGen++;
         if(screen.equals(s)&&param.equals(p)) { render(); return; }
         // Remember where we are leaving from, so Back lands right back here.
+        drawerOpen=false; drawerOverlay=null;
         stack.add(new String[]{screen,param,String.valueOf(curScroll())});
         screen=s; param=p; pendingAnim=true; pendingScroll=0; render();
     }
@@ -382,6 +413,7 @@ public class MainActivity extends Activity {
             confirmLeaveEditDetails(()->{ clearEditDraft(); goRoot(s); }); return;
         }
         stopMetronome(); breathingGen++;
+        drawerOpen=false; drawerOverlay=null;
         // Switching root tabs: keep each tab's scroll position.
         tabScroll.put(screen+"|"+param,curScroll());
         stack.clear(); screen=s; param=""; pendingAnim=true;
@@ -390,7 +422,7 @@ public class MainActivity extends Activity {
         render();
     }
     @Override public void onBackPressed(){
-        if(drawerOpen){ drawerOpen=false; render(); return; }
+        if(drawerOpen){ hideDrawer(); return; }
         if(screen.equals("editdetails")&&editDirty()){
             confirmLeaveEditDetails(this::leaveEditDetails); return;
         }
@@ -413,9 +445,8 @@ public class MainActivity extends Activity {
     TextView tv(String s,float size,boolean bold,int color){
         TextView v=new TextView(this);
         v.setText(s); v.setTextSize(ts(size)); v.setTextColor(color);
-        String fam=sp().getString("font","sans");
-        String family=fam.equals("serif")?"serif":fam.equals("rounded")?"sans-serif-rounded":"sans-serif";
-        v.setTypeface(Typeface.create(family,bold?Typeface.BOLD:Typeface.NORMAL));
+        if(fontNormal==null) refreshUiCache();
+        v.setTypeface(bold?fontBold:fontNormal);
         v.setLineSpacing(0,1.12f);
         return v;
     }
@@ -436,12 +467,12 @@ public class MainActivity extends Activity {
         pad(c,15,14,15,14);
         LinearLayout.LayoutParams p=lpW(); p.bottomMargin=dp(11);
         parent.addView(c,p);
-        if(animOn()&&animatingNow&&cardAnimIndex<8){
-            int delay=cardAnimIndex*45;
+        if(animOn()&&animatingNow&&cardAnimIndex<6){
+            int delay=cardAnimIndex*25;
             c.setAlpha(0f);
-            c.setTranslationY(dp(18));
+            c.setTranslationY(dp(10));
             c.animate().alpha(1f).translationY(0f).setStartDelay(delay)
-                    .setDuration(300).start();
+                    .setDuration(200).start();
         }
         cardAnimIndex++;
         return c;
@@ -451,6 +482,25 @@ public class MainActivity extends Activity {
         v.setBackground(roundBg(Color.TRANSPARENT,ACCENT,999));
         pad(v,9,4,9,4);
         return v;
+    }
+    /** Distinct source line: divider + 📚 + bold "Source:" + italic text,
+     *  so it never blends into the content above it. */
+    void sourceLine(LinearLayout parent,String text){
+        gap(parent,10);
+        View div=new View(this);
+        div.setLayoutParams(lp(-1,dp(1)));
+        div.setBackgroundColor(BORDER);
+        parent.addView(div);
+        gap(parent,7);
+        LinearLayout r=row();
+        r.setGravity(Gravity.TOP);
+        r.addView(tv("📚 ",12,false,MUTED));
+        TextView lab=tv("Source: ",11.5f,true,ACCENT2);
+        r.addView(lab);
+        TextView body=tv(text,11.5f,false,MUTED);
+        body.setTypeface(Typeface.create(fontNormal,Typeface.ITALIC));
+        r.addView(body,new LinearLayout.LayoutParams(0,-2,1f));
+        parent.addView(r);
     }
     Button btn(String s,boolean primary){
         Button b=new Button(this);
@@ -469,8 +519,11 @@ public class MainActivity extends Activity {
         String uri=sp().getString("user_photo_uri","");
         if(uri!=null&&!uri.isEmpty()){
             try{
-                android.graphics.Bitmap bmp=decodeUriBitmap(Uri.parse(uri),512);
-                if(bmp!=null) return circleImage(bmp,sizeDp);
+                if(!uri.equals(cachedAvatarUri)){
+                    cachedAvatarUri=uri;
+                    cachedAvatarBmp=decodeUriBitmap(Uri.parse(uri),256);
+                }
+                if(cachedAvatarBmp!=null) return circleImage(cachedAvatarBmp,sizeDp);
             }catch(Exception ignored){}
         }
         boolean named=Prefs.isNameSet(this);
@@ -483,8 +536,9 @@ public class MainActivity extends Activity {
     /** Developer credit picture (separate from the user's profile photo). */
     View developerAvatarView(int sizeDp){
         try{
-            android.graphics.Bitmap bmp=BitmapFactory.decodeResource(getResources(),R.drawable.profile);
-            if(bmp!=null) return circleImage(bmp,sizeDp);
+            if(cachedDevBmp==null)
+                cachedDevBmp=BitmapFactory.decodeResource(getResources(),R.drawable.profile);
+            if(cachedDevBmp!=null) return circleImage(cachedDevBmp,sizeDp);
         }catch(Exception ignored){}
         TextView v=tv("M",sizeDp*0.36f,true,Color.WHITE);
         v.setGravity(Gravity.CENTER);
@@ -748,21 +802,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------- render root ----------
-    void render(){
-        animatingNow=pendingAnim; pendingAnim=false;
-        cardAnimIndex=0;
-        // Decide scroll position for the screen being built:
-        // explicit restore (Back / tab switch / forward-to-top) wins;
-        // an in-place re-render of the same screen keeps its position
-        // (expand/collapse, toggles, drawer, 1s refresh) instead of
-        // jumping to the top.
-        final String key=screen+"|"+param;
-        final int restoreY;
-        if(pendingScroll>=0) restoreY=pendingScroll;
-        else if(key.equals(currentKey)) restoreY=curScroll();
-        else restoreY=0;
-        pendingScroll=-1;
+    void applyThemeColors(){
         String appearance=sp().getString("appearance","dark");
         boolean systemDark=(getResources().getConfiguration().uiMode
                 & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
@@ -806,6 +846,25 @@ public class MainActivity extends Activity {
         ONACCENT=Color.parseColor("#FFFFFF");
         if(sp().getString("bgdesign","classic").equals("plain")) BORDER=CARD;
 
+    }
+
+    // ---------- render root ----------
+    void render(){
+        refreshUiCache();
+        animatingNow=pendingAnim; pendingAnim=false;
+        cardAnimIndex=0;
+        // Decide scroll position for the screen being built:
+        // explicit restore (Back / tab switch / forward-to-top) wins;
+        // an in-place re-render of the same screen keeps its position
+        // (expand/collapse, toggles, drawer, 1s refresh) instead of
+        // jumping to the top.
+        final String key=screen+"|"+param;
+        final int restoreY;
+        if(pendingScroll>=0) restoreY=pendingScroll;
+        else if(key.equals(currentKey)) restoreY=curScroll();
+        else restoreY=0;
+        pendingScroll=-1;
+        applyThemeColors();
         LinearLayout root=col();
         // sticky layout: top bar pinned, only middle ScrollView scrolls, bottom nav pinned
         if(sp().getString("bgdesign","classic").equals("gradient")){
@@ -865,21 +924,24 @@ public class MainActivity extends Activity {
             case "help": screenHelp(content); break;
             default: screenHome(content);
         }
+        rootView=root;
         if(drawerOpen){
             FrameLayout frame=new FrameLayout(this);
             frame.addView(root);
             View dim=new View(this);
             dim.setBackgroundColor(Color.parseColor("#99000000"));
-            dim.setOnClickListener(v->{ drawerOpen=false; render(); });
+            dim.setOnClickListener(v->hideDrawer());
             frame.addView(dim,new FrameLayout.LayoutParams(-1,-1));
             View drawer=drawerPanel();
             frame.addView(drawer);
+            drawerOverlay=frame;
             setContentView(frame);
             if(animOn()&&animatingNow){
                 drawer.setTranslationX(-getResources().getDisplayMetrics().widthPixels*0.84f);
                 drawer.animate().translationX(0f).setDuration(260).start();
             }
         }else{
+            drawerOverlay=null;
             setContentView(root);
         }
         currentSv=sv; currentKey=key;
@@ -902,7 +964,7 @@ public class MainActivity extends Activity {
         boolean isSettings=screen.equals("settings")||screen.equals("developer")||screen.equals("privacy");
         boolean isHome=screen.equals("home");
         if(isHome){
-            bar.addView(iconBtn("☰",0,()->{ drawerOpen=true; pendingAnim=true; render(); }));
+            bar.addView(iconBtn("☰",0,this::showDrawer));
             gapH(bar,6);
             ImageView logo=new ImageView(this);
             logo.setImageResource(R.drawable.ic_logo);
@@ -928,7 +990,7 @@ public class MainActivity extends Activity {
             av.setOnClickListener(v->go("profile"));
             bar.addView(av);
         }else{
-            bar.addView(iconBtn("☰",0,()->{ drawerOpen=true; pendingAnim=true; render(); }));
+            bar.addView(iconBtn("☰",0,this::showDrawer));
             gapH(bar,6);
             if(!stack.isEmpty()){
                 bar.addView(iconBtn("←",0,this::onBackPressed));
@@ -1009,6 +1071,37 @@ public class MainActivity extends Activity {
             case "fooddetail": return t("ক্যালোরি, প্রোটিন, ফ্যাট","Calories, protein, fat");
             default: return t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy");
         }
+    }
+    /** Open the Menu drawer as an overlay over the CURRENT screen —
+     *  no full screen rebuild, so it opens instantly. */
+    void showDrawer(){
+        if(drawerOpen||rootView==null) return;
+        drawerOpen=true;
+        FrameLayout frame=new FrameLayout(this);
+        if(rootView.getParent() instanceof ViewGroup)
+            ((ViewGroup)rootView.getParent()).removeView(rootView);
+        frame.addView(rootView);
+        View dim=new View(this);
+        dim.setBackgroundColor(Color.parseColor("#99000000"));
+        dim.setOnClickListener(v->hideDrawer());
+        frame.addView(dim,new FrameLayout.LayoutParams(-1,-1));
+        View drawer=drawerPanel();
+        frame.addView(drawer);
+        drawerOverlay=frame;
+        setContentView(frame);
+        if(animOn()){
+            drawer.setTranslationX(-getResources().getDisplayMetrics().widthPixels*0.84f);
+            drawer.animate().translationX(0f).setDuration(220).start();
+        }
+    }
+    void hideDrawer(){
+        if(!drawerOpen) return;
+        drawerOpen=false; drawerOverlay=null;
+        if(rootView!=null){
+            if(rootView.getParent() instanceof ViewGroup)
+                ((ViewGroup)rootView.getParent()).removeView(rootView);
+            setContentView(rootView);
+        }else render();
     }
     void showMenu(){
         String[] items={"🏠 Home","📅 History","🏆 Records","👤 Profile","⚙️ Settings",
@@ -2230,9 +2323,7 @@ public class MainActivity extends Activity {
             c.addView(tv(t("আজ হাঁটা-দৌড়ে খরচ হয়েছে আনুমানিক ","Burned today by walking/running: ~")
                     +Math.round(Prefs.calories(this,today.steps))+" kcal",12.5f,false,MUTED));
         }
-        gap(c,4);
-        c.addView(tv(t("Source: WHO (BMI) • Mifflin–St Jeor formula (BMR)",
-                "Source: WHO (BMI) • Mifflin–St Jeor formula (BMR)"),11,false,MUTED));
+        sourceLine(c,"WHO (BMI) • Mifflin–St Jeor formula (BMR)");
         gap(c,8);
         c.addView(tv(t("হিসাবটা আন্তর্জাতিক formula দিয়ে একদম ঠিকভাবে করা — তবে BMR/TDEE শরীরের আনুমানিক হিসাব, মাপা মান নয়। চিকিৎসকের পরামর্শের বিকল্প নয়।",
                 "Calculated exactly with the international formula — but BMR/TDEE are body estimates, not measured values. Not medical advice."),11.5f,false,MUTED));
@@ -3631,7 +3722,7 @@ public class MainActivity extends Activity {
         LinearLayout header=col();
         pad(header,12,12,12,8);
         LinearLayout head=row();
-        head.addView(iconBtn("←",0,()->{ drawerOpen=false; render(); }));
+        head.addView(iconBtn("←",0,this::hideDrawer));
         gapH(head,8);
         LinearLayout titles=col();
         titles.addView(tv(t("সব মেনু","All Menu"),18,true,TEXT));
@@ -5387,19 +5478,27 @@ public class MainActivity extends Activity {
 
     // ---------- SPLASH / WELCOME ----------
     boolean splashDone=false;
+    final Runnable splashTimeout=this::finishSplash;
     View splashRoot,splashLogo;
     void showSplash(){
-        render();
+        applyThemeColors(); // colours only — building Home here wasted startup time
         LinearLayout root=col();
         root.setBackgroundColor(BG);
         root.setGravity(Gravity.CENTER);
         pad(root,28,28,28,28);
         // logo with fade/scale-in
         FrameLayout logoWrap=new FrameLayout(this);
-        logoWrap.setLayoutParams(lp(dp(120),dp(120)));
+        logoWrap.setLayoutParams(lp(dp(132),dp(132)));
         logoWrap.setBackground(roundBg(CARD,BORDER,30));
-        TextView logo=tv("👣",58,false,TEXT);
-        logo.setGravity(Gravity.CENTER);
+        logoWrap.setClipChildren(false);
+        logoWrap.setClipToPadding(false);
+        // Real app logo (shield + footprints), fitCenter with padding so
+        // it is always fully visible — the old big emoji got clipped.
+        ImageView logo=new ImageView(this);
+        logo.setImageResource(R.drawable.ic_logo);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setAdjustViewBounds(true);
+        pad(logo,14,14,14,14);
         logoWrap.addView(logo,new FrameLayout.LayoutParams(-1,-1));
         root.addView(logoWrap);
         logoWrap.setAlpha(0f); logoWrap.setScaleX(0.7f); logoWrap.setScaleY(0.7f);
@@ -5443,11 +5542,12 @@ public class MainActivity extends Activity {
         splashRoot=root;
         splashLogo=logoWrap;
         setContentView(root);
-        handler.postDelayed(this::finishSplash,5000);
+        handler.postDelayed(splashTimeout,5000);
     }
     void finishSplash(){
         if(splashDone) return;
         splashDone=true;
+        handler.removeCallbacks(splashTimeout);
         // transition: logo scales up slightly, splash fades/slides out
         if(splashRoot!=null){
             if(splashLogo!=null) splashLogo.animate().scaleX(1.15f).scaleY(1.15f)
