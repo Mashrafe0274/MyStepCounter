@@ -74,7 +74,10 @@ public class MainActivity extends Activity {
         try{ StepService.start(this); }catch(Exception ignored){}
         Reminders.scheduleAll(this);
         maybeAutoUpdateCheck();
-        render();
+        fetchWeather(false);
+        checkAutoBackup();
+        checkBackupReminder();
+        showSplash();
     }
     @Override protected void onResume(){
         super.onResume(); resumed=true;
@@ -387,6 +390,7 @@ public class MainActivity extends Activity {
             case "guides": screenGuides(content); break;
             case "weightlog": screenWeightLog(content); break;
             case "routemap": screenRouteMap(content,param); break;
+            case "setup": screenSetup(content); break;
             case "profile": screenProfile(content); break;
             case "settings": screenSettings(content); break;
             case "search": screenSearch(content); break;
@@ -3944,6 +3948,124 @@ public class MainActivity extends Activity {
         Button gpx=btn(t("🗺️ GPX Export করুন","🗺️ Export GPX"),false);
         gpx.setOnClickListener(v->exportRuns(true));
         c.addView(gpx,lpW());
+    }
+
+
+    // ---------- SPLASH / WELCOME ----------
+    boolean splashDone=false;
+    void showSplash(){
+        render();
+        LinearLayout root=col();
+        root.setBackgroundColor(BG);
+        root.setGravity(Gravity.CENTER);
+        pad(root,28,28,28,28);
+        // logo with fade/scale-in
+        FrameLayout logoWrap=new FrameLayout(this);
+        logoWrap.setLayoutParams(lp(dp(120),dp(120)));
+        logoWrap.setBackground(roundBg(CARD,BORDER,30));
+        TextView logo=tv("👣",58,false,TEXT);
+        logo.setGravity(Gravity.CENTER);
+        logoWrap.addView(logo,new FrameLayout.LayoutParams(-1,-1));
+        root.addView(logoWrap);
+        logoWrap.setAlpha(0f); logoWrap.setScaleX(0.7f); logoWrap.setScaleY(0.7f);
+        logoWrap.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(700).start();
+        gap(root,22);
+        TextView name=tv("My Step Counter",30,true,TEXT);
+        name.setGravity(Gravity.CENTER);
+        root.addView(name);
+        gap(root,8);
+        TextView tag=tv("হাঁটো প্রতিদিন, সুস্থ থাকো",16,false,ACCENT2);
+        tag.setGravity(Gravity.CENTER);
+        root.addView(tag);
+        gap(root,26);
+        // thin progress line
+        View line=new View(this);
+        line.setLayoutParams(lp(dp(120),dp(3)));
+        line.setBackgroundColor(ACCENT);
+        line.setAlpha(0.25f);
+        root.addView(line);
+        line.animate().alpha(1f).setDuration(1500).start();
+        // bottom credits
+        LinearLayout bottom=col();
+        LinearLayout.LayoutParams bp=lpW(); bp.topMargin=dp(90);
+        bottom.setLayoutParams(bp);
+        TextView ver=tv("Version 1.0",12,false,MUTED);
+        ver.setGravity(Gravity.CENTER);
+        bottom.addView(ver);
+        gap(bottom,4);
+        TextView dev=tv("Md. Mashrafe Fardoush",13,true,MUTED);
+        dev.setGravity(Gravity.CENTER);
+        bottom.addView(dev);
+        root.addView(bottom);
+        root.setOnClickListener(v->finishSplash());
+        setContentView(root);
+        handler.postDelayed(this::finishSplash,1800);
+    }
+    void finishSplash(){
+        if(splashDone) return;
+        splashDone=true;
+        if(!sp().getBoolean("setup_done",false)
+                &&sp().getLong("first_open_at",0)==0){
+            sp().edit().putLong("first_open_at",System.currentTimeMillis()).apply();
+            screen="setup";
+        }else{
+            sp().edit().putBoolean("setup_done",true).apply();
+            if(screen.equals("setup")) screen="home";
+        }
+        render();
+    }
+    void screenSetup(LinearLayout root){
+        LinearLayout c=card(root);
+        c.addView(tv(t("👋 স্বাগতম!","👋 Welcome!"),20,true,TEXT));
+        gap(c,6);
+        c.addView(tv(t("শুরু করার আগে আপনার কিছু তথ্য দিন — এতে Distance, Calories, BMI আর BMR ঠিকমতো হিসাব হবে। পরে Profile থেকে বদলাতে পারবেন।",
+                "A few details first — they make Distance, Calories, BMI and BMR accurate. Change them anytime in Profile."),13,false,MUTED));
+        settingRow(c,"👤",t("নাম","Name"),"",Prefs.name(this),()->
+            inputDialog(t("নাম","Name"),Prefs.name(this),false,v->{
+                if(!v.isEmpty()) sp().edit().putString("name",v).apply(); render();
+            }));
+        settingRow(c,"📏","Height","cm",String.valueOf((int)Prefs.heightCm(this)),()->
+            inputDialog("Height (cm)",String.valueOf((int)Prefs.heightCm(this)),true,v->{
+                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).apply(); render(); } }catch(Exception ignored){}
+            }));
+        settingRow(c,"⚖️","Weight","kg",String.valueOf((int)Prefs.weightKg(this)),()->
+            inputDialog("Weight (kg)",String.valueOf((int)Prefs.weightKg(this)),true,v->{
+                try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).apply(); render(); } }catch(Exception ignored){}
+            }));
+        settingRow(c,"🎂",t("বয়স (Age)","Age"),"",
+            sp().getInt("age",0)>0?bnNum(String.valueOf(sp().getInt("age",0))):t("বসানো হয়নি","Not set"),()->
+            inputDialog(t("বয়স (বছর)","Age (years)"),String.valueOf(sp().getInt("age",0)),true,v->{
+                try{ int a=Integer.parseInt(v); if(a>5&&a<120){ sp().edit().putInt("age",a).apply(); render(); } }catch(Exception ignored){}
+            }));
+        settingRow(c,"⚧️",t("লিঙ্গ (Sex)","Sex"),"",
+            sp().getString("sex","").equals("female")?t("মহিলা","Female")
+                    :sp().getString("sex","").equals("male")?t("পুরুষ","Male"):t("বসানো হয়নি","Not set"),()->
+            showPicker(t("লিঙ্গ (Sex)","Sex"),new String[]{t("পুরুষ","Male"),t("মহিলা","Female")},
+                sp().getString("sex","").equals("female")?1:0,idx->{
+                    sp().edit().putString("sex",idx==1?"female":"male").apply(); render();
+                }));
+        settingRow(c,"🎯","Daily Goal","Steps",fmtInt(Prefs.goal(this)),()->
+            inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
+                try{ int g=Integer.parseInt(v); if(g>=1000&&g<=100000){ sp().edit().putInt("goal",g).apply(); render(); } }catch(Exception ignored){}
+            }));
+        gap(c,12);
+        Button permBtn=btn(t("🔐 Permission দিন (Step গোনার জন্য)","🔐 Allow permissions (for counting)"),false);
+        permBtn.setOnClickListener(v->requestPerms());
+        c.addView(permBtn,lpW());
+        gap(c,10);
+        Button done=btn(t("✅ শুরু করুন","✅ Get Started"),true);
+        done.setOnClickListener(v->{
+            sp().edit().putBoolean("setup_done",true).apply();
+            go("home");
+        });
+        c.addView(done,lpW());
+        gap(c,8);
+        Button skip=btn(t("পরে বসাবো","Set up later"),false);
+        skip.setOnClickListener(v->{
+            sp().edit().putBoolean("setup_done",true).apply();
+            go("home");
+        });
+        c.addView(skip,lpW());
     }
 
 }
