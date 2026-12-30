@@ -353,17 +353,26 @@ public class MainActivity extends Activity {
         if(sp().getString("bgdesign","classic").equals("plain")) BORDER=CARD;
 
         LinearLayout root=col();
+        // sticky layout: top bar pinned, only middle ScrollView scrolls, bottom nav pinned
         if(sp().getString("bgdesign","classic").equals("gradient")){
             GradientDrawable gd=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{BG,CARD,BG});
             root.setBackground(gd);
         }else root.setBackgroundColor(BG);
         root.addView(topBar());
+        View topDivider=new View(this);
+        topDivider.setLayoutParams(lp(-1,dp(1)));
+        topDivider.setBackgroundColor(BORDER);
+        root.addView(topDivider);
         ScrollView sv=new ScrollView(this);
         LinearLayout content=col();
         pad(content,13,10,13,16);
         sv.addView(content);
         root.addView(sv,new LinearLayout.LayoutParams(-1,0,1f));
+        View navDivider=new View(this);
+        navDivider.setLayoutParams(lp(-1,dp(1)));
+        navDivider.setBackgroundColor(BORDER);
+        root.addView(navDivider);
         root.addView(bottomNav());
         switch(screen){
             case "history": screenHistory(content); break;
@@ -1957,14 +1966,14 @@ public class MainActivity extends Activity {
     // ---------- MENU DRAWER ----------
     View drawerPanel(){
         int width=(int)(getResources().getDisplayMetrics().widthPixels*0.84f);
-        ScrollView sv=new ScrollView(this);
+        LinearLayout outer=col();
         FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(width,-1,Gravity.START);
-        sv.setLayoutParams(fp);
-        sv.setBackground(roundBg(BG,BORDER,0));
-        LinearLayout panel=col();
-        pad(panel,16,16,16,20);
-        sv.addView(panel);
+        outer.setLayoutParams(fp);
+        outer.setBackgroundColor(BG);
 
+        // pinned drawer header
+        LinearLayout header=col();
+        pad(header,16,16,16,10);
         LinearLayout head=row();
         head.addView(iconBtn("←",0,()->{ drawerOpen=false; render(); }));
         gapH(head,10);
@@ -1979,10 +1988,8 @@ public class MainActivity extends Activity {
         logo.setBackground(roundBg(CARD,ACCENT,999));
         pad(logo,7,7,7,7);
         head.addView(logo);
-        panel.addView(head);
-        gap(panel,14);
-
-        // search box wired to in-app search
+        header.addView(head);
+        gap(header,14);
         LinearLayout searchRow=row();
         EditText et=new EditText(this);
         et.setHint(t("সুবিধা খুঁজো... যেমন History","Search features... e.g. History"));
@@ -2000,8 +2007,19 @@ public class MainActivity extends Activity {
             go("search");
         });
         searchRow.addView(goBtn);
-        panel.addView(searchRow);
-        gap(panel,14);
+        header.addView(searchRow);
+        outer.addView(header);
+        View divider=new View(this);
+        divider.setLayoutParams(lp(-1,dp(1)));
+        divider.setBackgroundColor(BORDER);
+        outer.addView(divider);
+
+        // scrolling menu rows
+        ScrollView sv=new ScrollView(this);
+        LinearLayout panel=col();
+        pad(panel,16,12,16,20);
+        sv.addView(panel);
+        outer.addView(sv,new LinearLayout.LayoutParams(-1,0,1f));
 
         String[][] items={
             {"🏠","Home",t("আজকের Steps","Today's steps"),"home","#22C55E"},
@@ -2044,7 +2062,7 @@ public class MainActivity extends Activity {
         TextView foot=tv("My Step Counter v1.0 • "+t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy"),11,false,MUTED);
         foot.setGravity(Gravity.CENTER);
         panel.addView(foot);
-        return sv;
+        return outer;
     }
 
     // ---------- MY STEP DAY COUNT ----------
