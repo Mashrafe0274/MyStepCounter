@@ -3953,6 +3953,7 @@ public class MainActivity extends Activity {
 
     // ---------- SPLASH / WELCOME ----------
     boolean splashDone=false;
+    View splashRoot,splashLogo;
     void showSplash(){
         render();
         LinearLayout root=col();
@@ -3979,12 +3980,19 @@ public class MainActivity extends Activity {
         root.addView(tag);
         gap(root,26);
         // thin progress line
+        FrameLayout track=new FrameLayout(this);
+        track.setLayoutParams(lp(dp(160),dp(4)));
+        track.setBackground(roundBg(BORDER,0,999));
         View line=new View(this);
-        line.setLayoutParams(lp(dp(120),dp(3)));
-        line.setBackgroundColor(ACCENT);
-        line.setAlpha(0.25f);
-        root.addView(line);
-        line.animate().alpha(1f).setDuration(1500).start();
+        line.setLayoutParams(new FrameLayout.LayoutParams(dp(160),dp(4)));
+        line.setBackground(roundBg(ACCENT,0,999));
+        track.addView(line);
+        root.addView(track);
+        // progress line fills over exactly 5 seconds
+        line.setPivotX(0f);
+        line.setScaleX(0.02f);
+        line.animate().scaleX(1f).setDuration(5000)
+                .setInterpolator(new android.view.animation.LinearInterpolator()).start();
         // bottom credits
         LinearLayout bottom=col();
         LinearLayout.LayoutParams bp=lpW(); bp.topMargin=dp(90);
@@ -3998,12 +4006,25 @@ public class MainActivity extends Activity {
         bottom.addView(dev);
         root.addView(bottom);
         root.setOnClickListener(v->finishSplash());
+        splashRoot=root;
+        splashLogo=logoWrap;
         setContentView(root);
-        handler.postDelayed(this::finishSplash,1800);
+        handler.postDelayed(this::finishSplash,5000);
     }
     void finishSplash(){
         if(splashDone) return;
         splashDone=true;
+        // transition: logo scales up slightly, splash fades/slides out
+        if(splashRoot!=null){
+            if(splashLogo!=null) splashLogo.animate().scaleX(1.15f).scaleY(1.15f)
+                    .setDuration(320).start();
+            splashRoot.animate().alpha(0f).translationY(-dp(24)).setDuration(340)
+                    .withEndAction(this::afterSplash).start();
+            return;
+        }
+        afterSplash();
+    }
+    void afterSplash(){
         if(!sp().getBoolean("setup_done",false)
                 &&sp().getLong("first_open_at",0)==0){
             sp().edit().putLong("first_open_at",System.currentTimeMillis()).apply();
@@ -4013,6 +4034,10 @@ public class MainActivity extends Activity {
             if(screen.equals("setup")) screen="home";
         }
         render();
+        View decor=getWindow().getDecorView();
+        decor.setAlpha(0.35f);
+        decor.setTranslationY(dp(16));
+        decor.animate().alpha(1f).translationY(0f).setDuration(360).start();
     }
     void screenSetup(LinearLayout root){
         LinearLayout c=card(root);
