@@ -70,3 +70,12 @@ Pure Java, কোনো third-party library নেই। minSdk 26 (Android 8.0+
 
 Designed & Developed by **Md. Mashrafe Fardoush** — © 2026 My Step Counter.
 ❤️ যত্ন আর নিষ্ঠা দিয়ে তৈরি।
+
+## Running, GPS, Weather, Health & Backup / দৌড়, GPS, আবহাওয়া, স্বাস্থ্য ও Backup
+
+- **Running features**: splits per km/mile, distance/time/calories targets with sound+vibration, 3-2-1 countdown, pause/resume + auto-pause, cadence, speed graph, best pace, interval training, share result-card image, run reminder, voice announcement per km/mile (TTS, else beep+vibration), big-number mode, lock-screen notification pause/resume, warm up/cool down, weekly run goal, compare with previous run, personal bests (1/2/5 km), shoe mileage, rest advice, metronome, elevation gain (barometer phones only, hidden otherwise), race vs best run, monthly challenge, hydration reminder, stretching guide, breathing exercise, 5 km prediction, beginner 8-week plan, run badges, CSV/GPX export, run notes, weight log + graph, morning/evening split, run streak, pace alerts, distance alerts (configurable), run photo attach, weekly report, yearly total, delete/fix a run, music controls, big pause button, effort rating, goal countdown.
+- **GPS Map (opt-in, off by default)**: route tracking during runs/walks, OpenStreetMap tiles (internet first time, then cache), GPS distance beside step-estimated distance, saved route viewable later, GPX export. GPS uses more battery.
+- **Weather**: Open-Meteo (no key), temperature/condition/rain chance on Home and Run screens; offline shows last fetched with time; manual city entry if location is denied.
+- **Health**: BMI with category + scale, BMR (Mifflin-St Jeor, needs Age+Sex in Profile), TDEE at activity levels. Estimates only, not medical advice.
+- **Backup**: export/import file (SAF, can be a Google Drive folder), Auto Backup to a user-chosen folder daily/weekly (survives uninstall), 30-day backup reminder, restore confirmation with backup date/totals and safe merge. **No account, no Google Sign-In** — personal use only. GitHub holds only code/APK, never personal data.
+- Internet is used only for: update check, weather, map tiles. Step counting and all data stay offline on the phone. Location is requested only when GPS/weather is enabled and never uploaded beyond weather/map-tile requests.

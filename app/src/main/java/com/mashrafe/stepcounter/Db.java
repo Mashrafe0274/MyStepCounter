@@ -27,16 +27,25 @@ public class Db extends SQLiteOpenHelper {
         if(inst==null) inst=new Db(c.getApplicationContext());
         return inst;
     }
-    private Db(Context c){ super(c,"steps.db",null,2); }
+    private Db(Context c){ super(c,"steps.db",null,3); }
 
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE days(date TEXT PRIMARY KEY, steps INTEGER, walk INTEGER, run INTEGER, active INTEGER)");
         db.execSQL("CREATE TABLE hours(date TEXT, hour INTEGER, steps INTEGER, PRIMARY KEY(date,hour))");
         db.execSQL("CREATE TABLE notifs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, title TEXT, body TEXT, seen INTEGER)");
-        db.execSQL("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ts INTEGER, duration_sec INTEGER, steps INTEGER, distance_m REAL)");
+        db.execSQL("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ts INTEGER, duration_sec INTEGER, steps INTEGER, distance_m REAL, notes TEXT, effort INTEGER, photo_uri TEXT, route TEXT, gps_distance_m REAL)");
+        db.execSQL("CREATE TABLE weight_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kg REAL)");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int o,int n){
         if(o<2) db.execSQL("CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ts INTEGER, duration_sec INTEGER, steps INTEGER, distance_m REAL)");
+        if(o<3){
+            try{ db.execSQL("ALTER TABLE sessions ADD COLUMN notes TEXT"); }catch(Exception ignored){}
+            try{ db.execSQL("ALTER TABLE sessions ADD COLUMN effort INTEGER"); }catch(Exception ignored){}
+            try{ db.execSQL("ALTER TABLE sessions ADD COLUMN photo_uri TEXT"); }catch(Exception ignored){}
+            try{ db.execSQL("ALTER TABLE sessions ADD COLUMN route TEXT"); }catch(Exception ignored){}
+            try{ db.execSQL("ALTER TABLE sessions ADD COLUMN gps_distance_m REAL"); }catch(Exception ignored){}
+            db.execSQL("CREATE TABLE IF NOT EXISTS weight_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kg REAL)");
+        }
     }
 
     public static String today(){ return fmt(new Date()); }
@@ -126,21 +135,51 @@ public class Db extends SQLiteOpenHelper {
         }
     }
     public static class Session{
-        public long id,ts; public String kind; public int durationSec,steps; public double distanceM;
+        public long id,ts; public String kind,notes,photoUri,route; public int durationSec,steps,effort; public double distanceM,gpsDistanceM;
     }
-    public synchronized void addSession(String kind,long ts,int durationSec,int steps,double distanceM){
+    public synchronized long addSession(String kind,long ts,int durationSec,int steps,double distanceM){
         ContentValues v=new ContentValues();
         v.put("kind",kind); v.put("ts",ts); v.put("duration_sec",durationSec);
         v.put("steps",steps); v.put("distance_m",distanceM);
-        getWritableDatabase().insert("sessions",null,v);
+        return getWritableDatabase().insert("sessions",null,v);
+    }
+    public synchronized void updateSession(long id,String notes,int effort,String photoUri,String route,double gpsM){
+        ContentValues v=new ContentValues();
+        if(notes!=null) v.put("notes",notes);
+        if(effort>0) v.put("effort",effort);
+        if(photoUri!=null) v.put("photo_uri",photoUri);
+        if(route!=null) v.put("route",route);
+        if(gpsM>0) v.put("gps_distance_m",gpsM);
+        getWritableDatabase().update("sessions",v,"id=?",new String[]{String.valueOf(id)});
+    }
+    public synchronized void fixSession(long id,int durationSec,double distanceM){
+        ContentValues v=new ContentValues();
+        v.put("duration_sec",durationSec); v.put("distance_m",distanceM);
+        getWritableDatabase().update("sessions",v,"id=?",new String[]{String.valueOf(id)});
+    }
+    public synchronized void deleteSession(long id){
+        getWritableDatabase().delete("sessions","id=?",new String[]{String.valueOf(id)});
+    }
+    public synchronized void addWeight(double kg){
+        ContentValues v=new ContentValues();
+        v.put("ts",System.currentTimeMillis()); v.put("kg",kg);
+        getWritableDatabase().insert("weight_log",null,v);
+    }
+    public synchronized List<double[]> weightLog(){
+        List<double[]> out=new ArrayList<>();
+        Cursor cur=getReadableDatabase().rawQuery("SELECT ts,kg FROM weight_log ORDER BY ts ASC",null);
+        while(cur.moveToNext()) out.add(new double[]{cur.getLong(0),cur.getDouble(1)});
+        cur.close(); return out;
     }
     public synchronized List<Session> sessions(String kind){
         List<Session> out=new ArrayList<>();
         Cursor cur=getReadableDatabase().rawQuery(
-            "SELECT id,ts,duration_sec,steps,distance_m FROM sessions WHERE kind=? ORDER BY ts DESC LIMIT 50",
+            "SELECT id,ts,duration_sec,steps,distance_m,notes,effort,photo_uri,route,gps_distance_m FROM sessions WHERE kind=? ORDER BY ts DESC LIMIT 200",
             new String[]{kind});
         while(cur.moveToNext()){ Session ss=new Session(); ss.id=cur.getLong(0); ss.ts=cur.getLong(1);
             ss.durationSec=cur.getInt(2); ss.steps=cur.getInt(3); ss.distanceM=cur.getDouble(4);
+            ss.notes=cur.getString(5); ss.effort=cur.getInt(6); ss.photoUri=cur.getString(7);
+            ss.route=cur.getString(8); ss.gpsDistanceM=cur.getDouble(9);
             ss.kind=kind; out.add(ss); }
         cur.close(); return out;
     }

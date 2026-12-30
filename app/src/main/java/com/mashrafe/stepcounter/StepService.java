@@ -18,6 +18,12 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.Bundle;
 
 import java.util.ArrayDeque;
 import java.util.Calendar;
@@ -53,12 +59,18 @@ public class StepService extends Service implements SensorEventListener {
             Sensor acc=sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
             if(acc!=null) sm.registerListener(this,acc,SensorManager.SENSOR_DELAY_GAME);
         }
-        sp.edit().putBoolean("sensor_hardware",usingHardware)
+        startGpsIfEnabled();
+        Sensor pressure=sm.getDefaultSensor(Sensor.TYPE_PRESSURE);
+        if(pressure!=null) sm.registerListener(this,pressure,SensorManager.SENSOR_DELAY_NORMAL);
+        sp.edit().putBoolean("has_barometer",pressure!=null)
+                .putBoolean("sensor_hardware",usingHardware)
                 .putString("sensor_name", step!=null?step.getName():"Accelerometer (fallback)").apply();
         scheduleMidnightCheck();
     }
 
     @Override public int onStartCommand(Intent i,int flags,int startId){
+        startGpsIfEnabled();
+        startForeground(1,buildLiveNotification());
         updateLiveNotification(true);
         return START_STICKY;
     }
@@ -85,7 +97,20 @@ public class StepService extends Service implements SensorEventListener {
 
     // ---------- sensor ----------
     private float lastMag=0; private long lastAccelStepAt=0;
+    private float lastAltitude=Float.NaN;
     @Override public void onSensorChanged(SensorEvent e){
+        if(e.sensor.getType()==Sensor.TYPE_PRESSURE){
+            float alt=SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE,e.values[0]);
+            SharedPreferences sp=Prefs.sp(this);
+            if(sessionActive()&&!Float.isNaN(lastAltitude)){
+                float gain=alt-lastAltitude;
+                if(gain>0.5f&&gain<20f)
+                    sp.edit().putFloat("session_elev_gain",
+                            sp.getFloat("session_elev_gain",0)+gain).apply();
+            }
+            lastAltitude=alt;
+            return;
+        }
         if(e.sensor.getType()==Sensor.TYPE_STEP_COUNTER){
             long raw=(long)e.values[0];
             SharedPreferences sp=Prefs.sp(this);
@@ -178,15 +203,33 @@ public class StepService extends Service implements SensorEventListener {
         int steps=Db.get(this).day(Db.today()).steps;
         int goal=Prefs.goal(this);
         boolean bn=Prefs.bn(this);
-        String text=steps+" / "+goal+" Steps"+(Prefs.paused(this)?(bn?" • বন্ধ আছে":" • Paused"):"");
-        return new Notification.Builder(this,CH_LIVE)
+        SharedPreferences sp=Prefs.sp(this);
+        String activeKind=sp.getLong("run_start_ts",0)>0?"run"
+                :(sp.getLong("walk_start_ts",0)>0?"walk":null);
+        Notification.Builder b=new Notification.Builder(this,CH_LIVE)
                 .setSmallIcon(R.drawable.ic_stat_steps)
-                .setContentTitle("My Step Counter")
-                .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(openAppIntent())
-                .build();
+                .setContentIntent(openAppIntent());
+        if(activeKind!=null){
+            boolean paused=sp.getLong(activeKind+"_pause_start",0)>0;
+            int sessionSteps=Math.max(0,steps-sp.getInt(activeKind+"_start_steps",0));
+            b.setContentTitle(activeKind.equals("run")?"🏃 Running":"🚶 Walking");
+            b.setContentText(Prefs.formatDistance(this,sessionSteps)+" • "+sessionSteps+" Steps"
+                    +(paused?(bn?" • বিরতি":" • Paused"):""));
+            Intent act=new Intent(this,RunActionReceiver.class);
+            act.setAction(paused?"com.mashrafe.stepcounter.RESUME_SESSION"
+                    :"com.mashrafe.stepcounter.PAUSE_SESSION");
+            PendingIntent pi=PendingIntent.getBroadcast(this,paused?22:21,act,
+                    PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+            b.addAction(new Notification.Action.Builder(null,
+                    paused?(bn?"▶️ আবার শুরু":"▶️ Resume"):(bn?"⏸️ বিরতি":"⏸️ Pause"),pi).build());
+        }else{
+            b.setContentTitle("My Step Counter");
+            b.setContentText(steps+" / "+goal+" Steps • "+Prefs.formatDistance(this,steps)
+                    +(Prefs.paused(this)?(bn?" • বন্ধ আছে":" • Paused"):""));
+        }
+        return b.build();
     }
     private void updateLiveNotification(boolean force){
         if(!Prefs.liveNotif(this)){
@@ -201,4 +244,57 @@ public class StepService extends Service implements SensorEventListener {
         NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
         nm.notify(1,buildLiveNotification());
     }
+
+    // ---------- GPS route (opt-in, off by default) ----------
+    private LocationManager lm;
+    private Location lastGpsLoc;
+    boolean sessionActive(){
+        SharedPreferences sp=Prefs.sp(this);
+        return sp.getLong("run_start_ts",0)>0||sp.getLong("walk_start_ts",0)>0;
+    }
+    private void startGpsIfEnabled(){
+        SharedPreferences sp=Prefs.sp(this);
+        if(!sp.getBoolean("gps_enabled",false)) return;
+        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                !=PackageManager.PERMISSION_GRANTED) return;
+        try{
+            lm=(LocationManager)getSystemService(LOCATION_SERVICE);
+            if(lm!=null&&lm.isProviderEnabled(LocationManager.GPS_PROVIDER)){
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,5000,5f,gpsListener);
+            }
+        }catch(Exception ignored){}
+    }
+    private final LocationListener gpsListener=new LocationListener(){
+        @Override public void onLocationChanged(Location loc){
+            SharedPreferences sp=Prefs.sp(StepService.this);
+            sp.edit().putFloat("wx_lat",(float)loc.getLatitude())
+                    .putFloat("wx_lon",(float)loc.getLongitude()).apply();
+            if(!sessionActive()){ lastGpsLoc=loc; return; }
+            if(lastGpsLoc!=null){
+                float d=lastGpsLoc.distanceTo(loc);
+                if(d>=3&&d<200){
+                    sp.edit().putFloat("session_gps_m",sp.getFloat("session_gps_m",0)+d).apply();
+                }
+            }
+            lastGpsLoc=loc;
+            String route=sp.getString("session_route","");
+            String point=loc.getLatitude()+","+loc.getLongitude()+","+System.currentTimeMillis();
+            route=route.isEmpty()?point:route+";"+point;
+            if(route.length()>200000) route=route.substring(route.length()-200000);
+            sp.edit().putString("session_route",route).apply();
+        }
+        @Override public void onStatusChanged(String p,int st,Bundle b){}
+        @Override public void onProviderEnabled(String p){}
+        @Override public void onProviderDisabled(String p){}
+    };
+
+    public static void refreshNotification(Context c){
+        try{
+            Intent i=new Intent(c,StepService.class);
+            i.putExtra("refresh",true);
+            if(android.os.Build.VERSION.SDK_INT>=26) c.startForegroundService(i);
+            else c.startService(i);
+        }catch(Exception ignored){}
+    }
+
 }

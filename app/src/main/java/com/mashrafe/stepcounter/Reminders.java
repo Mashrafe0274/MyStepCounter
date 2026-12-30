@@ -20,6 +20,8 @@ public class Reminders extends BroadcastReceiver {
                 Prefs.sp(c).getInt("rem_walk_h",7),Prefs.sp(c).getInt("rem_walk_m",0),101);
         schedule(c,"goal",Prefs.sp(c).getBoolean("rem_goal_on",true),
                 Prefs.sp(c).getInt("rem_goal_h",20),Prefs.sp(c).getInt("rem_goal_m",0),102);
+        schedule(c,"run",Prefs.sp(c).getBoolean("rem_run_on",false),
+                Prefs.sp(c).getInt("rem_run_h",6),Prefs.sp(c).getInt("rem_run_m",30),103);
     }
     private static void schedule(Context c,String kind,boolean on,int hour,int minute,int req){
         AlarmManager am=(AlarmManager)c.getSystemService(Context.ALARM_SERVICE);
@@ -50,6 +52,10 @@ public class Reminders extends BroadcastReceiver {
             title=bn?"🎯 Goal থেকে আর একটু বাকি":"🎯 Almost at your goal";
             body=bn?("আজ "+steps+" Steps হয়েছে, Goal "+goal+"। আর "+(goal-steps)+" Steps হাঁটলেই পূরণ হবে ইনশাআল্লাহ।")
                    :("You have "+steps+" of "+goal+" steps. Only "+(goal-steps)+" to go.");
+        }else if("run".equals(kind)){
+            title=bn?"🏃 দৌড়ের সময় হয়েছে":"🏃 Time for your run";
+            body=bn?"আজকের Run শুরু করুন — আস্তে আস্তে Warm Up করে নিন।"
+                   :"Start today's run — warm up gently first.";
         }else{
             title=bn?"👣 হাঁটার সময় হয়েছে":"👣 Time for a walk";
             body=bn?"একটু হেঁটে আসুন, শরীর ও মন দুটোই ভালো থাকবে।"
@@ -67,7 +73,7 @@ public class Reminders extends BroadcastReceiver {
                 .setContentTitle(title).setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setContentIntent(pi).setAutoCancel(true).build();
-        nm.notify("goal".equals(kind)?12:11,n);
+        nm.notify("goal".equals(kind)?12:"run".equals(kind)?13:11,n);
         Db.get(c).addNotif(title,body);
     }
 }

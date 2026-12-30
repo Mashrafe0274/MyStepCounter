@@ -3,6 +3,8 @@ package com.mashrafe.stepcounter;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -380,6 +382,11 @@ public class MainActivity extends Activity {
             case "highlights": screenHighlights(content); break;
             case "running": screenSession(content,"run"); break;
             case "walking": screenSession(content,"walk"); break;
+            case "runsettings": screenRunSettings(content); break;
+            case "runstats": screenRunStats(content); break;
+            case "guides": screenGuides(content); break;
+            case "weightlog": screenWeightLog(content); break;
+            case "routemap": screenRouteMap(content,param); break;
             case "profile": screenProfile(content); break;
             case "settings": screenSettings(content); break;
             case "search": screenSearch(content); break;
@@ -470,6 +477,11 @@ public class MainActivity extends Activity {
             case "highlights": return "Highlights";
             case "running": return "Running";
             case "walking": return "Walking";
+            case "runsettings": return t("Run Settings","Run Settings");
+            case "runstats": return t("Run-এর হিসাব","Run Stats");
+            case "guides": return t("গাইড ও Plan","Guides & Plans");
+            case "weightlog": return t("ওজনের হিসাব","Weight Log");
+            case "routemap": return t("GPS Route","GPS Route");
             case "profile": return "Profile";
             case "settings": return "Settings";
             case "search": return t("খুঁজুন","Search");
@@ -671,6 +683,7 @@ public class MainActivity extends Activity {
             return true;
         });
 
+        addWeatherCard(root);
         // metric grid
         double dist=Prefs.distanceKm(this,today.steps);
         double cal=Prefs.calories(this,today.steps);
@@ -1195,14 +1208,171 @@ public class MainActivity extends Activity {
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
                 try{ int g=Integer.parseInt(v); if(g>=100&&g<=100000){ sp().edit().putInt("goal",g).apply(); StepWidget.updateAll(this); render(); } }catch(Exception ignored){}
             }));
+        settingRow(e,"🎂",t("বয়স (Age)","Age"),t("BMR হিসাবের জন্য","For BMR calculation"),
+            sp().getInt("age",0)>0?bnNum(String.valueOf(sp().getInt("age",0))):t("বসানো হয়নি","Not set"),()->
+            inputDialog(t("বয়স (বছর)","Age (years)"),String.valueOf(sp().getInt("age",0)),true,v->{
+                try{ int a=Integer.parseInt(v); if(a>5&&a<120){ sp().edit().putInt("age",a).apply(); render(); } }catch(Exception ignored){}
+            }));
+        settingRow(e,"⚧️",t("লিঙ্গ (Sex)","Sex"),t("BMR হিসাবের জন্য","For BMR calculation"),
+            sp().getString("sex","").equals("female")?t("মহিলা","Female")
+                    :sp().getString("sex","").equals("male")?t("পুরুষ","Male"):t("বসানো হয়নি","Not set"),()->
+            showPicker(t("লিঙ্গ (Sex)","Sex"),new String[]{t("পুরুষ","Male"),t("মহিলা","Female")},
+                sp().getString("sex","").equals("female")?1:0,idx->{
+                    sp().edit().putString("sex",idx==1?"female":"male").apply(); render();
+                }));
         toggleRow(e,"🖼️",t("Profile ছবি","Profile Photo"),
             t("বন্ধ করলে নামের অক্ষর দেখাবে","Off shows your initials"),
             sp().getBoolean("avatar_photo",true),()->{
                 sp().edit().putBoolean("avatar_photo",!sp().getBoolean("avatar_photo",true)).apply(); render();
             });
+        healthCard(root);
+        LinearLayout bk=card(root);
+        bk.addView(tv(t("💾 Backup","💾 Backup"),16,true,TEXT));
+        gap(bk,6);
+        bk.addView(tv(t("অ্যাপ মুছে ফেললে ফোনের তথ্যও মুছে যায়। Backup ফাইল আলাদা জায়গায় থাকলে সব ফিরিয়ে আনা যায়।",
+                "Uninstalling deletes app data. A backup file kept separately restores everything."),12.5f,false,MUTED));
+        gap(bk,10);
+        Button bkBtn=btn(t("💾 এখনই Backup নিন","💾 Back up now"),true);
+        bkBtn.setOnClickListener(v->exportBackup());
+        bk.addView(bkBtn,lpW());
     }
 
     // ---------- SEARCH ----------
+    // ---------- HEALTH (BMI / BMR) ----------
+    void healthCard(LinearLayout root){
+        LinearLayout c=card(root);
+        c.addView(tv(t("❤️ স্বাস্থ্য (BMI ও BMR)","❤️ Health (BMI & BMR)"),17,true,TEXT));
+        gap(c,6);
+        float h=Prefs.heightCm(this), w=Prefs.weightKg(this);
+        int age=sp().getInt("age",0);
+        String sex=sp().getString("sex","");
+        double bmi=w/Math.pow(h/100.0,2);
+        String cat=bmi<18.5?t("কম ওজন","Underweight"):bmi<25?t("স্বাভাবিক","Normal")
+                :bmi<30?t("বেশি ওজন","Overweight"):t("স্থূলতা","Obese");
+        c.addView(tv("BMI: "+String.format(Locale.US,"%.1f",bmi)+" — "+cat,16,true,ACCENT2));
+        gap(c,6);
+        // visual scale 14..40 with marker
+        FrameLayout scale=new FrameLayout(this);
+        LinearLayout.LayoutParams sp2=lpW(); sp2.height=dp(16);
+        scale.setLayoutParams(sp2);
+        LinearLayout segments=row();
+        int[] segColors={Color.parseColor("#38BDF8"),Color.parseColor("#22C55E"),
+                Color.parseColor("#F59E0B"),Color.parseColor("#EF4444")};
+        float[] segWeights={4.5f,6.5f,5f,10f};
+        for(int i=0;i<4;i++){
+            View seg=new View(this);
+            seg.setBackgroundColor(segColors[i]);
+            segments.addView(seg,new LinearLayout.LayoutParams(0,-1,segWeights[i]));
+        }
+        scale.addView(segments,new FrameLayout.LayoutParams(-1,-1));
+        TextView marker=tv("▼",13,true,TEXT);
+        scale.addView(marker);
+        scale.post(()->{
+            float frac=(float)Math.max(0,Math.min(1,(bmi-14)/26.0));
+            marker.setX(scale.getWidth()*frac-dp(7));
+            marker.setY(-dp(2));
+        });
+        c.addView(scale);
+        LinearLayout scaleLabs=row();
+        scaleLabs.addView(tv("18.5",10,false,MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+        TextView l25=tv("25",10,false,MUTED); l25.setGravity(Gravity.CENTER);
+        scaleLabs.addView(l25,new LinearLayout.LayoutParams(0,-2,1f));
+        TextView l30=tv("30",10,false,MUTED); l30.setGravity(Gravity.END);
+        scaleLabs.addView(l30,new LinearLayout.LayoutParams(0,-2,1f));
+        c.addView(scaleLabs);
+        gap(c,6);
+        c.addView(tv(t("BMI মানে Height অনুযায়ী ওজন ঠিক আছে কিনা তার একটা ধারণা।",
+                "BMI gives an idea whether weight fits your height."),12,false,MUTED));
+        gap(c,10);
+        if(age<=0||sex.isEmpty()){
+            c.addView(tv(t("BMR জানতে উপরে বয়স (Age) আর লিঙ্গ (Sex) বসান।",
+                    "Add Age and Sex above to see your BMR."),13,true,TEXT));
+        }else{
+            double bmr=10*w+6.25*h-5*age+(sex.equals("male")?5:-161);
+            c.addView(tv("BMR: "+Math.round(bmr)+" kcal/"+t("দিন","day"),16,true,ACCENT2));
+            gap(c,4);
+            c.addView(tv(t("BMR মানে বিশ্রামে থাকলেও শরীর প্রতিদিন যত ক্যালোরি খরচ করে।",
+                    "BMR is the calories your body burns at rest each day."),12,false,MUTED));
+            gap(c,8);
+            String[][] levels={
+                {t("বসে কাজ","Sedentary"),"1.2"},
+                {t("হালকা পরিশ্রম","Light"),"1.375"},
+                {t("মাঝারি পরিশ্রম","Moderate"),"1.55"},
+                {t("বেশি পরিশ্রম","Very active"),"1.725"},
+            };
+            c.addView(tv(t("প্রতিদিন মোট ক্যালোরি দরকার (TDEE):","Daily calorie need (TDEE):"),13.5f,true,TEXT));
+            for(String[] lv:levels){
+                LinearLayout line=row();
+                LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(6);
+                line.setLayoutParams(p);
+                line.addView(tv(lv[0],13,false,MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+                line.addView(tv(Math.round(bmr*Double.parseDouble(lv[1]))+" kcal",13.5f,true,TEXT));
+                c.addView(line);
+            }
+            Db.Day today=Db.get(this).day(Db.today());
+            gap(c,8);
+            c.addView(tv(t("আজ হাঁটা-দৌড়ে খরচ হয়েছে আনুমানিক ","Burned today by walking/running: ~")
+                    +Math.round(Prefs.calories(this,today.steps))+" kcal",12.5f,false,MUTED));
+        }
+        gap(c,8);
+        c.addView(tv(t("এগুলো আনুমানিক হিসাব, চিকিৎসকের পরামর্শের বিকল্প নয়।",
+                "These are estimates, not medical advice."),11.5f,false,MUTED));
+        gap(c,10);
+        Button wl=btn(t("⚖️ ওজনের হিসাব (Weight Log)","⚖️ Weight Log"),false);
+        wl.setOnClickListener(v->go("weightlog"));
+        c.addView(wl,lpW());
+    }
+    void screenWeightLog(LinearLayout root){
+        LinearLayout c=card(root);
+        c.addView(tv(t("ওজনের হিসাব","Weight Log"),17,true,TEXT));
+        gap(c,6);
+        c.addView(tv(t("বর্তমান ওজন: ","Current weight: ")
+                +String.format(Locale.US,"%.1f kg",Prefs.weightKg(this)),14,true,ACCENT2));
+        gap(c,10);
+        Button add=btn(t("➕ আজকের ওজন যোগ করুন","➕ Add today's weight"),true);
+        add.setOnClickListener(v->
+            inputDialog(t("ওজন (kg)","Weight (kg)"),String.valueOf((int)Prefs.weightKg(this)),true,val->{
+                try{
+                    float kg=Float.parseFloat(val);
+                    if(kg>20&&kg<300){
+                        Db.get(this).addWeight(kg);
+                        sp().edit().putFloat("weight",kg).apply();
+                        Toast.makeText(this,t("✅ ওজন সেভ হয়েছে। BMI/BMR হালনাগাদ হয়েছে।",
+                                "✅ Weight saved. BMI/BMR updated."),Toast.LENGTH_SHORT).show();
+                        render();
+                    }
+                }catch(Exception ignored){}
+            }));
+        c.addView(add,lpW());
+        List<double[]> log=Db.get(this).weightLog();
+        if(log.size()>=2){
+            gap(c,12);
+            int[] vals=new int[log.size()]; String[] labs=new String[log.size()];
+            for(int i=0;i<log.size();i++){
+                vals[i]=(int)Math.round(log.get(i)[1]*10);
+                labs[i]=i%Math.max(1,log.size()/6)==0
+                        ?new SimpleDateFormat("d/M",Locale.US).format(new Date((long)log.get(i)[0])):"";
+            }
+            BarChart chart=new BarChart(vals,labs);
+            chart.highlight=vals.length-1;
+            c.addView(chart);
+        }
+        for(int i=log.size()-1;i>=0;i--){
+            LinearLayout line=row();
+            LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(8);
+            line.setLayoutParams(p);
+            line.addView(tv(new SimpleDateFormat("d MMM yyyy",Locale.ENGLISH)
+                    .format(new Date((long)log.get(i)[0])),13,false,MUTED),
+                    new LinearLayout.LayoutParams(0,-2,1f));
+            line.addView(tv(String.format(Locale.US,"%.1f kg",log.get(i)[1]),14,true,TEXT));
+            c.addView(line);
+        }
+        if(log.isEmpty()){
+            gap(c,8);
+            c.addView(tv(t("এখনো ওজন যোগ করা হয়নি।","No weight entries yet."),12.5f,false,MUTED));
+        }
+    }
+
     // ---------- SEARCH (full in-app) ----------
     static class SearchItem{
         String group,icon,title,sub,keywords,dest,param;
@@ -1285,6 +1455,18 @@ public class MainActivity extends Activity {
              "walking হাঁটা walk সময় দূরত্ব","walking",""},
             {"metric","🏃","Running",fmtInt(today.run)+" Steps • "+Prefs.formatDistance(this,today.run),
              "running দৌড় run সময় দূরত্ব pace","running",""},
+            {"screen","❤️","BMI / BMR",t("স্বাস্থ্য: BMI, BMR, TDEE","Health: BMI, BMR, TDEE"),
+             "bmi bmr tdee স্বাস্থ্য health ওজন weight age বয়স","profile",""},
+            {"screen","⚖️",t("ওজনের হিসাব","Weight Log"),t("ওজনের গ্রাফ","Weight graph"),
+             "weight log ওজন গ্রাফ","weightlog",""},
+            {"screen","🏃","Running / Run Settings",t("Target, Interval, Voice, GPS","Targets, intervals, voice, GPS"),
+             "running run দৌড় target interval voice gps route map weather আবহাওয়া pace splits metronome","running",""},
+            {"screen","📊",t("Run-এর হিসাব","Run Stats"),t("Personal Best, Challenge, Export","Personal bests, challenge, export"),
+             "run stats personal best challenge export gpx csv shoe জুতা prediction","runstats",""},
+            {"screen","🧘",t("গাইড ও Plan","Guides & Plans"),t("Stretching, Breathing, Beginner Plan","Stretching, breathing, beginner plan"),
+             "stretching breathing beginner plan guide ব্যায়াম","guides",""},
+            {"screen","🌤️",t("আবহাওয়া","Weather"),t("তাপমাত্রা ও বৃষ্টির সম্ভাবনা","Temperature and rain chance"),
+             "weather আবহাওয়া temperature বৃষ্টি rain","running",""},
             {"settings","📏","Distance Unit",Prefs.mile(this)?"Mile":"Km",
              "distance unit একক km mile মাইল কিমি মিটার meter","settings",""},
             {"metric","🔥","Streak",db.streak(goal)+t(" দিন"," days"),
@@ -1595,7 +1777,7 @@ public class MainActivity extends Activity {
         LinearLayout o=card(root);
         o.addView(tv("● Offline",17.5f,true,TEXT));
         gap(o,6);
-        o.addView(tv(t("Step গোনা আর আপনার সব তথ্য সম্পূর্ণ offline — ফোনেই থাকে, কোথাও পাঠানো হয় না। Internet শুধু Settings থেকে Update চেক করার সময় ব্যবহার হয়, তাও আপনি চাইলে।",
+        o.addView(tv(t("Step গোনা আর আপনার সব তথ্য সম্পূর্ণ offline — ফোনেই থাকে, কোথাও পাঠানো হয় না। Internet শুধু Update চেক, আবহাওয়া আর GPS Map-এর ছবির জন্য — তাও আপনি চালু করলেই।",
                 "Step counting and all your data are fully offline on this phone, never sent anywhere. Internet is used only when you check for updates in Settings."),12.5f,false,MUTED));
         gap(o,9);
         Button pauseBtn=btn(Prefs.paused(this)?t("▶️ Step গোনা চালু করুন","▶️ Resume counting")
@@ -1644,14 +1826,14 @@ public class MainActivity extends Activity {
         gap(c,8);
         String[][] secs={
             {t("আপনার তথ্য কোথায় থাকে","Where your data stays"),
-             t("আপনার Steps, History, Profile (নাম, Height, Weight) — সব তথ্য শুধু আপনার ফোনেই থাকে। কোনো server-এ পাঠানো হয় না, কোনো account নেই, কোনো বিজ্ঞাপন বা tracking নেই। অ্যাপ মুছে ফেললে তথ্যও মুছে যাবে, তাই চাইলে Settings থেকে Backup নিয়ে রাখুন।",
+             t("আপনার Steps, History, Profile (নাম, Height, Weight) — সব তথ্য শুধু আপনার ফোনেই থাকে। কোনো server-এ পাঠানো হয় না, কোনো account নেই, কোনো বিজ্ঞাপন বা tracking নেই। অ্যাপ মুছে ফেললে (Uninstall) ফোনে থাকা তথ্যও মুছে যাবে। তাই Settings থেকে Backup ফাইল বের করে রাখুন, অথবা Auto Backup Folder বসিয়ে দিন — তাহলে অ্যাপ মুছলেও Backup ফাইল থেকে সব ফিরিয়ে আনা যাবে। GitHub-এ শুধু অ্যাপের Code আর APK থাকে, আপনার ব্যক্তিগত তথ্য কখনো GitHub-এ যায় না।",
                "Your steps, history and profile (name, height, weight) stay only on your phone. Nothing is sent to any server, there is no account, no ads and no tracking. Uninstalling deletes the data, so take a Backup from Settings if you want to keep it.")},
             {t("Internet কখন ব্যবহার হয়","When internet is used"),
-             t("শুধু Settings-এ \"Check For Updates\" চাপলে, অথবা Auto-check চালু থাকলে অ্যাপ খোলার সময় GitHub থেকে নতুন version আছে কিনা দেখতে। Step গোনা আর আপনার তথ্যের জন্য কখনোই internet লাগে না।",
-               "Only when you tap \"Check For Updates\" in Settings, or on app open if auto-check is on, to ask GitHub whether a newer version exists. Counting and your data never need internet.")},
+             t("তিনটি কাজে: (১) Update চেক — GitHub থেকে নতুন version আছে কিনা দেখতে; (২) আবহাওয়া — Open-Meteo থেকে তাপমাত্রা আনতে (শুধু শহর/অবস্থানটুকু যায়); (৩) GPS Map-এর ছবি — OpenStreetMap থেকে। Step গোনা আর আপনার তথ্যের জন্য কখনোই internet লাগে না, তথ্য ফোনেই থাকে। GitHub-এ শুধু অ্যাপের Code আর APK থাকে, আপনার ব্যক্তিগত তথ্য কখনো GitHub-এ যায় না। কোনো account বা Google Sign-In নেই — অ্যাপটি শুধু আপনার নিজের ব্যবহারের জন্য।",
+               "Three uses: (1) update check on GitHub; (2) weather from Open-Meteo (only city/coordinates sent); (3) GPS map tiles from OpenStreetMap. Counting and your data never need internet and stay on the phone. GitHub holds only code and the APK, never personal data. No account or Google Sign-In — personal use only.")},
             {t("Permissionগুলো কেন লাগে","Why each permission is needed"),
-             t("• Physical Activity: Step গোনার জন্য।\n• Notifications: Goal পূরণের খবর আর Live Steps দেখানোর জন্য।\n• Foreground Service: অ্যাপ বন্ধ থাকলেও গোনা চালু রাখতে।\n• Boot Completed: ফোন restart-এর পর গোনা আবার শুরু করতে।\n• Vibration: Goal পূরণ হলে জানাতে।\n• Battery Optimization ছাড়: কিছু ফোন যাতে অ্যাপ বন্ধ করে Step মিস না করে।\n• Internet: শুধু Update চেকের জন্য।",
-               "• Physical Activity: to count steps.\n• Notifications: goal alerts and live steps.\n• Foreground Service: keep counting with the app closed.\n• Boot Completed: restart counting after reboot.\n• Vibration: goal-reached alert.\n• Battery exemption: stop some phones killing counting.\n• Internet: update check only.")},
+             t("• Physical Activity: Step গোনার জন্য।\n• Notifications: Goal পূরণের খবর আর Live Steps দেখানোর জন্য।\n• Foreground Service: অ্যাপ বন্ধ থাকলেও গোনা চালু রাখতে।\n• Boot Completed: ফোন restart-এর পর গোনা আবার শুরু করতে।\n• Vibration: Goal পূরণ হলে জানাতে।\n• Battery Optimization ছাড়: কিছু ফোন যাতে অ্যাপ বন্ধ করে Step মিস না করে।\n• Internet: Update চেক, আবহাওয়া আর Map-এর ছবির জন্য।\n• Location: শুধু আপনি GPS Route/আবহাওয়া চালু করলে।",
+               "• Physical Activity: to count steps.\n• Notifications: goal alerts and live steps.\n• Foreground Service: keep counting with the app closed.\n• Boot Completed: restart counting after reboot.\n• Vibration: goal-reached alert.\n• Battery exemption: stop some phones killing counting.\n• Internet: update check, weather, map tiles.\n• Location: only if you enable GPS route/weather.")},
             {t("যোগাযোগ","Contact"),
              t("কোনো প্রশ্ন থাকলে Developer Info স্ক্রিন দেখুন।","See the Developer Info screen for contact details.")},
         };
@@ -1881,6 +2063,27 @@ public class MainActivity extends Activity {
             t("সব দিনের হিসাব ফাইলে সেভ করুন।","Save all your history to a file."),"",this::exportBackup);
         settingRow(da,"📂",t("Backup ফিরিয়ে আনুন","Import Backup"),
             t("আগের Backup ফাইল থেকে হিসাব ফেরত আনুন।","Restore history from a backup file."),"",this::importBackup);
+        long lastBackup=sp().getLong("last_backup_at",0);
+        gap(da,6);
+        da.addView(tv(lastBackup>0?t("শেষ Backup: ","Last backup: ")
+                +new SimpleDateFormat("d MMM yyyy, h:mm a",Locale.ENGLISH).format(new Date(lastBackup))
+                :t("এখনো কোনো Backup নেওয়া হয়নি।","No backup taken yet."),12,false,MUTED));
+        settingRow(da,"🗂️",t("Auto Backup Folder","Auto Backup Folder"),
+            t("একবার Folder বেছে দিন (যেমন Documents/Downloads) — অ্যাপ নিজে Backup ফাইল রাখবে। অ্যাপ মুছলেও ফাইল থেকে যাবে।",
+              "Pick a folder once (e.g. Documents/Downloads) — the app saves backups there. Survives uninstall."),
+            sp().getString("auto_backup_folder","").isEmpty()?t("বসানো হয়নি","Not set"):t("বসানো আছে ✓","Set ✓"),
+            this::pickAutoBackupFolder);
+        settingRow(da,"🕐",t("Auto Backup কতদিন পর পর","Auto Backup Frequency"),
+            t("প্রতিদিন বা প্রতি সপ্তাহে","Daily or weekly"),
+            sp().getString("auto_backup_freq","weekly").equals("daily")?t("প্রতিদিন","Daily"):t("প্রতি সপ্তাহে","Weekly"),
+            ()->showPicker(t("Auto Backup কতদিন পর পর","Auto Backup Frequency"),
+                new String[]{t("প্রতিদিন","Daily"),t("প্রতি সপ্তাহে","Weekly")},
+                sp().getString("auto_backup_freq","weekly").equals("daily")?0:1,
+                idx->{ sp().edit().putString("auto_backup_freq",idx==0?"daily":"weekly").apply(); render(); }));
+        toggleRow(da,"⏰",t("Backup Reminder","Backup Reminder"),
+            t("৩০ দিন Backup না নিলে মনে করিয়ে দেবে।","Reminds if no backup for 30 days."),
+            sp().getBoolean("backup_reminder",true),()->{
+                sp().edit().putBoolean("backup_reminder",!sp().getBoolean("backup_reminder",true)).apply(); render(); });
 
         // App Update card (like My Strength Builder)
         LinearLayout u=card(root);
@@ -2006,7 +2209,16 @@ public class MainActivity extends Activity {
     String backupJson(){
         try{
             JSONObject root=new JSONObject();
-            root.put("app","MyStepCounter"); root.put("version",1);
+            root.put("app","MyStepCounter"); root.put("version",2);
+            root.put("created_at",System.currentTimeMillis());
+            JSONObject profile=new JSONObject();
+            profile.put("name",Prefs.name(this));
+            profile.put("height",Prefs.heightCm(this));
+            profile.put("weight",Prefs.weightKg(this));
+            profile.put("goal",Prefs.goal(this));
+            profile.put("age",sp().getInt("age",0));
+            profile.put("sex",sp().getString("sex",""));
+            root.put("profile",profile);
             JSONArray days=new JSONArray();
             for(Db.Day d:Db.get(this).allDaysDesc()){
                 JSONObject o=new JSONObject();
@@ -2018,8 +2230,172 @@ public class MainActivity extends Activity {
                 days.put(o);
             }
             root.put("days",days);
+            JSONArray sessions=new JSONArray();
+            for(String kind:new String[]{"run","walk"}){
+                for(Db.Session ss:Db.get(this).sessions(kind)){
+                    JSONObject o=new JSONObject();
+                    o.put("kind",kind); o.put("ts",ss.ts);
+                    o.put("duration",ss.durationSec); o.put("steps",ss.steps);
+                    o.put("distance_m",ss.distanceM); o.put("gps_m",ss.gpsDistanceM);
+                    o.put("effort",ss.effort);
+                    if(ss.notes!=null) o.put("notes",ss.notes);
+                    if(ss.route!=null) o.put("route",ss.route);
+                    sessions.put(o);
+                }
+            }
+            root.put("sessions",sessions);
+            JSONArray weights=new JSONArray();
+            for(double[] w:Db.get(this).weightLog()){
+                JSONObject o=new JSONObject();
+                o.put("ts",(long)w[0]); o.put("kg",w[1]);
+                weights.put(o);
+            }
+            root.put("weights",weights);
             return root.toString(2);
         }catch(Exception e){ return "{}"; }
+    }
+    void pickAutoBackupFolder(){
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                |Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                |Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try{ startActivityForResult(i,46); }
+        catch(Exception e){ Toast.makeText(this,t("Folder বেছে নেওয়া যাচ্ছে না।","Cannot pick folder."),Toast.LENGTH_SHORT).show(); }
+    }
+    void writeAutoBackup(){
+        String folder=sp().getString("auto_backup_folder","");
+        if(folder.isEmpty()) return;
+        try{
+            Uri treeUri=Uri.parse(folder);
+            String docId=android.provider.DocumentsContract.getTreeDocumentId(treeUri);
+            Uri parent=android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri,docId);
+            String name="my-step-counter-backup-"
+                    +new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date())+".json";
+            Uri file=android.provider.DocumentsContract.createDocument(
+                    getContentResolver(),parent,"application/json",name);
+            if(file==null) return;
+            try(OutputStream os=getContentResolver().openOutputStream(file)){
+                os.write(backupJson().getBytes("UTF-8"));
+            }
+            sp().edit().putLong("last_backup_at",System.currentTimeMillis())
+                    .putLong("last_auto_backup_at",System.currentTimeMillis()).apply();
+        }catch(Exception ignored){}
+    }
+    void checkAutoBackup(){
+        String folder=sp().getString("auto_backup_folder","");
+        if(folder.isEmpty()) return;
+        long last=sp().getLong("last_auto_backup_at",0);
+        long interval=sp().getString("auto_backup_freq","weekly").equals("daily")
+                ?86400000L:7*86400000L;
+        if(System.currentTimeMillis()-last>=interval){
+            new Thread(this::writeAutoBackup).start();
+        }
+    }
+    void checkBackupReminder(){
+        if(!sp().getBoolean("backup_reminder",true)) return;
+        long last=sp().getLong("last_backup_at",0);
+        if(last==0) last=sp().getLong("first_open_at",System.currentTimeMillis());
+        if(sp().getLong("first_open_at",0)==0)
+            sp().edit().putLong("first_open_at",System.currentTimeMillis()).apply();
+        if(System.currentTimeMillis()-last>30L*86400000
+                &&System.currentTimeMillis()-sp().getLong("backup_reminded_at",0)>86400000L){
+            sp().edit().putLong("backup_reminded_at",System.currentTimeMillis()).apply();
+            Db.get(this).addNotif(t("💾 Backup নেওয়ার সময় হয়েছে","💾 Time for a backup"),
+                    t("৩০ দিনের বেশি Backup নেওয়া হয়নি। Settings থেকে Backup নিন।",
+                      "No backup for over 30 days. Back up from Settings."));
+            try{
+                NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
+                if(nm!=null) nm.notify(77,new Notification.Builder(this,StepService.CH_ALERT)
+                        .setSmallIcon(R.drawable.ic_stat_steps)
+                        .setContentTitle(t("💾 Backup নেওয়ার সময় হয়েছে","💾 Time for a backup"))
+                        .setContentText(t("৩০ দিনের বেশি Backup নেওয়া হয়নি।",
+                                "No backup for over 30 days."))
+                        .setAutoCancel(true).build());
+            }catch(Exception ignored){}
+        }
+    }
+    void confirmRestore(JSONObject root){
+        try{
+            long created=root.optLong("created_at",0);
+            JSONArray days=root.optJSONArray("days");
+            JSONArray sessions=root.optJSONArray("sessions");
+            long totalSteps=0;
+            if(days!=null) for(int i=0;i<days.length();i++)
+                totalSteps+=days.getJSONObject(i).optInt("steps");
+            String msg=t("Backup-এর তারিখ: ","Backup date: ")
+                +(created>0?new SimpleDateFormat("d MMM yyyy, h:mm a",Locale.ENGLISH)
+                        .format(new Date(created)):t("জানা নেই","unknown"))
+                +"\n"+t("দিনের হিসাব: ","Days: ")+(days==null?0:days.length())
+                +"\n"+t("মোট Steps: ","Total steps: ")+fmtInt(totalSteps)
+                +"\n"+t("Run/Walk: ","Runs/walks: ")+(sessions==null?0:sessions.length())
+                +"\n\n"+t("ফিরিয়ে আনলে Backup-এর তথ্য যোগ হবে; একই দিনে বেশি Steps-টাই থাকবে।",
+                        "Restoring merges data; for the same day the higher step count is kept.");
+            new AlertDialog.Builder(this)
+                .setTitle(t("Backup ফিরিয়ে আনবেন?","Restore this backup?"))
+                .setMessage(msg)
+                .setPositiveButton(t("হ্যাঁ, ফিরিয়ে আনুন","Yes, restore"),(d,w)->applyRestore(root))
+                .setNegativeButton(t("না","Cancel"),null)
+                .show();
+        }catch(Exception e){
+            Toast.makeText(this,t("এই ফাইল থেকে Backup আনা যায়নি।","Could not import this file."),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+    void applyRestore(JSONObject root){
+        try{
+            int count=0;
+            JSONArray days=root.optJSONArray("days");
+            if(days!=null){
+                for(int i=0;i<days.length();i++){
+                    JSONObject o=days.getJSONObject(i);
+                    Db.Day incoming=new Db.Day(o.getString("date"),o.optInt("steps"),
+                            o.optInt("walk"),o.optInt("run"),o.optInt("active"));
+                    Db.Day existing=Db.get(this).day(incoming.date);
+                    if(existing.steps>incoming.steps) continue;
+                    int[] hours=null;
+                    if(o.has("hours")){
+                        JSONArray ha=o.getJSONArray("hours");
+                        hours=new int[24];
+                        for(int h=0;h<Math.min(24,ha.length());h++) hours[h]=ha.optInt(h);
+                    }
+                    Db.get(this).putDay(incoming,hours); count++;
+                }
+            }
+            JSONArray sessions=root.optJSONArray("sessions");
+            int sessionCount=0;
+            if(sessions!=null){
+                java.util.Set<Long> existingTs=new java.util.HashSet<>();
+                for(String kind:new String[]{"run","walk"})
+                    for(Db.Session ss:Db.get(this).sessions(kind)) existingTs.add(ss.ts);
+                for(int i=0;i<sessions.length();i++){
+                    JSONObject o=sessions.getJSONObject(i);
+                    if(existingTs.contains(o.optLong("ts"))) continue;
+                    long id=Db.get(this).addSession(o.optString("kind","run"),o.optLong("ts"),
+                            o.optInt("duration"),o.optInt("steps"),o.optDouble("distance_m"));
+                    Db.get(this).updateSession(id,o.optString("notes",null),o.optInt("effort"),
+                            null,o.optString("route",null),o.optDouble("gps_m"));
+                    sessionCount++;
+                }
+            }
+            JSONObject profile=root.optJSONObject("profile");
+            if(profile!=null){
+                sp().edit()
+                    .putString("name",profile.optString("name",Prefs.name(this)))
+                    .putFloat("height",(float)profile.optDouble("height",Prefs.heightCm(this)))
+                    .putFloat("weight",(float)profile.optDouble("weight",Prefs.weightKg(this)))
+                    .putInt("goal",profile.optInt("goal",Prefs.goal(this)))
+                    .putInt("age",profile.optInt("age",sp().getInt("age",0)))
+                    .putString("sex",profile.optString("sex",sp().getString("sex","")))
+                    .apply();
+            }
+            StepWidget.updateAll(this);
+            Toast.makeText(this,t("✅ ফিরিয়ে আনা হয়েছে: ","✅ Restored: ")
+                    +count+t(" দিন, "," days, ")+sessionCount+" Run/Walk",
+                    Toast.LENGTH_LONG).show();
+            render();
+        }catch(Exception e){
+            Toast.makeText(this,t("Backup ফিরিয়ে আনা যায়নি।","Restore failed."),Toast.LENGTH_LONG).show();
+        }
     }
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
@@ -2028,6 +2404,7 @@ public class MainActivity extends Activity {
         if(req==REQ_EXPORT){
             try(OutputStream os=getContentResolver().openOutputStream(uri)){
                 os.write(backupJson().getBytes("UTF-8"));
+                sp().edit().putLong("last_backup_at",System.currentTimeMillis()).apply();
                 Toast.makeText(this,t("✅ Backup সেভ হয়েছে।","✅ Backup saved."),Toast.LENGTH_SHORT).show();
             }catch(Exception e){
                 Toast.makeText(this,t("Backup সেভ হয়নি।","Backup failed."),Toast.LENGTH_SHORT).show();
@@ -2037,28 +2414,40 @@ public class MainActivity extends Activity {
                 BufferedReader br=new BufferedReader(new InputStreamReader(is,"UTF-8"))){
                 StringBuilder sb=new StringBuilder(); String line;
                 while((line=br.readLine())!=null) sb.append(line);
-                JSONObject root=new JSONObject(sb.toString());
-                JSONArray days=root.getJSONArray("days");
-                int count=0;
-                for(int i=0;i<days.length();i++){
-                    JSONObject o=days.getJSONObject(i);
-                    Db.Day d=new Db.Day(o.getString("date"),o.optInt("steps"),o.optInt("walk"),
-                            o.optInt("run"),o.optInt("active"));
-                    int[] hours=null;
-                    if(o.has("hours")){
-                        JSONArray ha=o.getJSONArray("hours");
-                        hours=new int[24];
-                        for(int h=0;h<Math.min(24,ha.length());h++) hours[h]=ha.optInt(h);
-                    }
-                    Db.get(this).putDay(d,hours); count++;
-                }
-                StepWidget.updateAll(this);
-                Toast.makeText(this,t("✅ "+count+" দিনের হিসাব ফিরিয়ে আনা হয়েছে।",
-                        "✅ Restored "+count+" days."),Toast.LENGTH_LONG).show();
-                render();
+                confirmRestore(new JSONObject(sb.toString()));
             }catch(Exception e){
                 Toast.makeText(this,t("এই ফাইল থেকে Backup আনা যায়নি।","Could not import this file."),Toast.LENGTH_LONG).show();
             }
+        }else if(req==44){
+            try(OutputStream os=getContentResolver().openOutputStream(uri)){
+                os.write(buildRunsExport(pendingExportGpx).getBytes("UTF-8"));
+                Toast.makeText(this,t("✅ Export সেভ হয়েছে।","✅ Export saved."),Toast.LENGTH_SHORT).show();
+            }catch(Exception e){
+                Toast.makeText(this,t("Export সেভ হয়নি।","Export failed."),Toast.LENGTH_SHORT).show();
+            }
+        }else if(req==45){
+            try{
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }catch(Exception ignored){}
+            Db.get(this).updateSession(pendingPhotoSessionId,null,0,uri.toString(),null,0);
+            Toast.makeText(this,t("✅ ছবি যোগ হয়েছে।","✅ Photo attached."),Toast.LENGTH_SHORT).show();
+            render();
+        }else if(req==46){
+            try{
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        |Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            }catch(Exception ignored){}
+            sp().edit().putString("auto_backup_folder",uri.toString()).apply();
+            new Thread(()->{
+                writeAutoBackup();
+                handler.post(()->{
+                    Toast.makeText(this,t("✅ Auto Backup Folder বসানো হয়েছে, প্রথম Backup রাখা হয়েছে।",
+                            "✅ Auto Backup folder set, first backup written."),Toast.LENGTH_LONG).show();
+                    render();
+                });
+            }).start();
         }
     }
 
@@ -2250,6 +2639,20 @@ public class MainActivity extends Activity {
                         .putBoolean("rem_goal_on",true).apply();
                 Reminders.scheduleAll(this); render();
             }));
+        boolean runOn=sp().getBoolean("rem_run_on",false);
+        int rh=sp().getInt("rem_run_h",6), rm=sp().getInt("rem_run_m",30);
+        toggleRow(c,"🏃",t("Run Reminder","Run Reminder"),
+            t("প্রতিদিন নির্দিষ্ট সময়ে দৌড়াতে মনে করিয়ে দেবে।","A daily nudge for your run."),
+            runOn,()->{
+                sp().edit().putBoolean("rem_run_on",!runOn).apply();
+                Reminders.scheduleAll(this); render();
+            });
+        settingRow(c,"🕐",t("Run-এর সময়","Run time"),"",timeLabel(rh,rm),()->
+            pickTime("Run",rh,rm,(h,m)->{
+                sp().edit().putInt("rem_run_h",h).putInt("rem_run_m",m)
+                        .putBoolean("rem_run_on",true).apply();
+                Reminders.scheduleAll(this); render();
+            }));
         LinearLayout note=card(root);
         note.addView(tv(t("ℹ️ কিছু ফোনে Reminder ঠিক সময়ে আসতে Battery restriction বন্ধ রাখা লাগতে পারে।",
                 "ℹ️ On some phones, reminders need battery restriction off to arrive on time."),12,false,MUTED));
@@ -2291,8 +2694,16 @@ public class MainActivity extends Activity {
                             Uri.parse("package:"+getPackageName())));
                 }catch(Exception ignored){}
             });
+        boolean locOk=checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                ==PackageManager.PERMISSION_GRANTED;
+        permRow(c,"📍","Location (GPS)",
+            t("শুধু GPS Route আর আবহাওয়ার জন্য, আপনি চালু করলেই। বন্ধ থাকলে লাগে না। Location কোথাও পাঠানো হয় না — শুধু আবহাওয়া/Map-এর ছবি আনার সময় দরকারি অংশটুকু যায়।",
+              "Only for GPS route and weather, when you turn them on. Location is never uploaded except the minimum needed for weather/map tiles."),
+            locOk,()->requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION},9));
         permRow(c,"🌐","Internet",
-            t("শুধু Update চেকের জন্য। Step গোনায় লাগে না।","Update check only. Not needed for counting."),true,null);
+            t("শুধু Update চেক, আবহাওয়া আর Map-এর ছবির জন্য। Step গোনা ও তথ্য সম্পূর্ণ offline।",
+              "Only for update check, weather and map tiles. Counting and data are fully offline."),true,null);
         gap(c,8);
         Button appSettings=btn(t("⚙️ System App Settings খুলুন","⚙️ Open System App Settings"),false);
         appSettings.setOnClickListener(v->{
@@ -2381,23 +2792,298 @@ public class MainActivity extends Activity {
         String out=String.format(Locale.US,"%d:%02d /%s",m,ss,Prefs.mile(this)?"mile":"km");
         return bn()?bnNum(out):out;
     }
+    // ---------- RUN ENGINE HELPERS ----------
+    android.speech.tts.TextToSpeech tts;
+    android.media.ToneGenerator toneGen;
+    boolean metronomeOn=false;
+    long countdownEndAt=0;
+    String countdownKind="";
+    void speak(String text){
+        try{
+            if(tts==null){
+                tts=new android.speech.tts.TextToSpeech(this,status->{
+                    if(status==android.speech.tts.TextToSpeech.SUCCESS&&tts!=null){
+                        tts.setLanguage(bn()?new Locale("bn","BD"):Locale.ENGLISH);
+                    }
+                });
+            }
+            if(tts!=null) tts.speak(text,android.speech.tts.TextToSpeech.QUEUE_ADD,null,"run");
+        }catch(Exception ignored){}
+    }
+    void beep(int ms){
+        try{
+            if(toneGen==null) toneGen=new android.media.ToneGenerator(
+                    android.media.AudioManager.STREAM_MUSIC,80);
+            toneGen.startTone(android.media.ToneGenerator.TONE_PROP_BEEP,ms);
+        }catch(Exception ignored){}
+    }
+    void vibratePattern(long[] pattern){
+        try{
+            android.os.Vibrator v=(android.os.Vibrator)getSystemService(VIBRATOR_SERVICE);
+            if(v!=null) v.vibrate(android.os.VibrationEffect.createWaveform(pattern,-1));
+        }catch(Exception ignored){}
+    }
+    long sessionElapsedSec(String kind){
+        long start=sp().getLong(kind+"_start_ts",0);
+        if(start<=0) return 0;
+        long pausedMs=sp().getLong(kind+"_paused_ms",0);
+        long pauseStart=sp().getLong(kind+"_pause_start",0);
+        long now=pauseStart>0?pauseStart:System.currentTimeMillis();
+        return Math.max(0,(now-start-pausedMs)/1000);
+    }
+    boolean sessionPaused(String kind){ return sp().getLong(kind+"_pause_start",0)>0; }
+    void pauseSession(String kind){
+        if(!sessionPaused(kind))
+            sp().edit().putLong(kind+"_pause_start",System.currentTimeMillis()).apply();
+        StepService.refreshNotification(this);
+    }
+    void resumeSession(String kind){
+        long ps=sp().getLong(kind+"_pause_start",0);
+        if(ps>0){
+            sp().edit().putLong(kind+"_paused_ms",
+                    sp().getLong(kind+"_paused_ms",0)+(System.currentTimeMillis()-ps))
+                    .remove(kind+"_pause_start").apply();
+        }
+        StepService.refreshNotification(this);
+    }
+    /** side-effect checks each second while a session screen is open */
+    void sessionTick(String kind,int sessionSteps,double distM,long elapsedSec){
+        if(sessionPaused(kind)) return;
+        // splits per km/mile + voice + distance alerts
+        double unitM=Prefs.mile(this)?1609.344:1000.0;
+        int unitsDone=(int)(distM/unitM);
+        int lastUnit=sp().getInt(kind+"_last_unit",0);
+        if(unitsDone>lastUnit){
+            String splits=sp().getString(kind+"_splits","");
+            for(int u=lastUnit+1;u<=unitsDone;u++){
+                splits=splits.isEmpty()?String.valueOf(elapsedSec):splits+","+elapsedSec;
+            }
+            sp().edit().putInt(kind+"_last_unit",unitsDone).putString(kind+"_splits",splits).apply();
+            vibratePattern(new long[]{0,200,100,200});
+            if(sp().getBoolean("voice_on",false)){
+                speak(bn()?(unitsDone+" "+(Prefs.mile(this)?"মাইল":"কিলোমিটার")+" শেষ")
+                        :(unitsDone+(Prefs.mile(this)?" mile":" kilometer")+" done"));
+            }else beep(250);
+        }
+        int alertEvery=sp().getInt("dist_alert_m",500);
+        if(alertEvery>0){
+            int marks=(int)(distM/alertEvery);
+            if(marks>sp().getInt(kind+"_last_alert",0)){
+                sp().edit().putInt(kind+"_last_alert",marks).apply();
+                vibratePattern(new long[]{0,150});
+            }
+        }
+        // target reached
+        double targetM=sp().getFloat("target_dist_km",0)*1000.0;
+        long targetSec=sp().getInt("target_time_min",0)*60L;
+        if(!sp().getBoolean(kind+"_target_done",false)
+                &&((targetM>0&&distM>=targetM)||(targetSec>0&&elapsedSec>=targetSec))){
+            sp().edit().putBoolean(kind+"_target_done",true).apply();
+            vibratePattern(new long[]{0,300,150,300,150,300});
+            beep(500);
+            if(sp().getBoolean("voice_on",false))
+                speak(bn()?"লক্ষ্য পূরণ হয়েছে":"Target reached");
+            Toast.makeText(this,t("🎯 লক্ষ্য পূরণ হয়েছে!","🎯 Target reached!"),Toast.LENGTH_LONG).show();
+        }
+        // hydration reminder
+        int hydMin=sp().getInt("hydration_min",0);
+        if(hydMin>0&&elapsedSec>0&&elapsedSec%(hydMin*60L)==0
+                &&sp().getLong(kind+"_last_hyd",0)!=elapsedSec){
+            sp().edit().putLong(kind+"_last_hyd",elapsedSec).apply();
+            vibratePattern(new long[]{0,200,100,200});
+            Toast.makeText(this,t("💧 পানি পান করুন","💧 Drink some water"),Toast.LENGTH_LONG).show();
+            if(sp().getBoolean("voice_on",false)) speak(bn()?"পানি পান করুন":"Drink water");
+        }
+        // pace alert
+        int paceTarget=sp().getInt("pace_target_sec",0);
+        if(paceTarget>0&&distM>200&&elapsedSec>60){
+            double pace=elapsedSec/(distM/unitM);
+            if(pace>paceTarget+20&&System.currentTimeMillis()-sp().getLong(kind+"_pace_alert_at",0)>60000){
+                sp().edit().putLong(kind+"_pace_alert_at",System.currentTimeMillis()).apply();
+                beep(200);
+                Toast.makeText(this,t("🐢 Pace কমে গেছে","🐢 Pace is dropping"),Toast.LENGTH_SHORT).show();
+            }
+        }
+        // speed samples for graph (every ~10s)
+        if(elapsedSec>0&&elapsedSec%10==0&&sp().getLong(kind+"_last_sample",0)!=elapsedSec){
+            sp().edit().putLong(kind+"_last_sample",elapsedSec).apply();
+            float cadence=sp().getFloat("last_cadence",0);
+            double kmh=cadence*Prefs.strideM(this)*60/1000.0;
+            String samples=sp().getString(kind+"_speed_samples","");
+            samples=samples.isEmpty()?String.valueOf(Math.round(kmh*10))
+                    :samples+","+Math.round(kmh*10);
+            if(samples.length()>4000) samples=samples.substring(samples.length()-4000);
+            sp().edit().putString(kind+"_speed_samples",samples).apply();
+        }
+    }
+    String intervalPhase(long elapsedSec){
+        int runMin=sp().getInt("interval_run_min",0);
+        int walkMin=sp().getInt("interval_walk_min",0);
+        int rounds=sp().getInt("interval_rounds",0);
+        if(runMin<=0||walkMin<=0||rounds<=0) return null;
+        long cycle=(runMin+walkMin)*60L;
+        long total=cycle*rounds;
+        if(elapsedSec>=total) return t("✅ Interval শেষ","✅ Intervals done");
+        long inCycle=elapsedSec%cycle;
+        int round=(int)(elapsedSec/cycle)+1;
+        if(inCycle<runMin*60L)
+            return t("🏃 দৌড় ","🏃 Run ")+round+"/"+rounds+" • "+fmtDuration(runMin*60L-inCycle);
+        return t("🚶 হাঁটা ","🚶 Walk ")+round+"/"+rounds+" • "+fmtDuration(cycle-inCycle);
+    }
+    void startSession(String kind){
+        sp().edit()
+            .putLong(kind+"_start_ts",System.currentTimeMillis())
+            .putInt(kind+"_start_steps",Db.get(this).day(Db.today()).steps)
+            .putLong(kind+"_paused_ms",0)
+            .remove(kind+"_pause_start")
+            .putInt(kind+"_last_unit",0).putString(kind+"_splits","")
+            .putInt(kind+"_last_alert",0).putBoolean(kind+"_target_done",false)
+            .putString(kind+"_speed_samples","")
+            .putString("session_route","").putFloat("session_gps_m",0)
+            .putFloat("session_elev_gain",0)
+            .apply();
+        StepService.refreshNotification(this);
+        render();
+    }
+    void stopAndSaveSession(String kind){
+        long start=sp().getLong(kind+"_start_ts",0);
+        long dur=sessionElapsedSec(kind);
+        int steps=Math.max(0,Db.get(this).day(Db.today()).steps-sp().getInt(kind+"_start_steps",0));
+        double distM=Prefs.distanceM(this,steps);
+        long id=Db.get(this).addSession(kind,start,(int)dur,steps,distM);
+        String route=sp().getString("session_route","");
+        double gpsM=sp().getFloat("session_gps_m",0);
+        if(!route.isEmpty()||gpsM>0) Db.get(this).updateSession(id,null,0,null,route,gpsM);
+        // shoe mileage
+        float shoeKm=sp().getFloat("shoe_km",0);
+        sp().edit().putFloat("shoe_km",shoeKm+(float)(distM/1000.0)).apply();
+        clearSession(kind);
+        StepService.refreshNotification(this);
+        // effort rating dialog
+        final long sessionId=id;
+        String[] efforts={"1 😌","2","3","4","5 🙂","6","7","8 😤","9","10 🥵"};
+        new AlertDialog.Builder(this)
+            .setTitle(t("✅ সেভ হয়েছে! কতটা কষ্ট হলো? (Effort)","✅ Saved! How hard was it? (Effort)"))
+            .setMessage(fmtDuration(dur)+" • "+Prefs.formatDistanceM(this,distM)
+                    +" • Pace "+fmtPace(distM,dur))
+            .setItems(efforts,(d,w)->{
+                Db.get(this).updateSession(sessionId,null,w+1,null,null,0);
+                render();
+            })
+            .setNegativeButton(t("পরে","Later"),(d,w)->render())
+            .show();
+        render();
+    }
+    void clearSession(String kind){
+        sp().edit().remove(kind+"_start_ts").remove(kind+"_start_steps")
+                .remove(kind+"_paused_ms").remove(kind+"_pause_start")
+                .remove(kind+"_splits").remove(kind+"_speed_samples").apply();
+    }
+
+    // ---------- WEATHER CARD ----------
+    void addWeatherCard(LinearLayout root){
+        LinearLayout c=card(root);
+        long wxTime=sp().getLong("wx_time",0);
+        LinearLayout head=row();
+        head.addView(tv(t("🌤️ আবহাওয়া","🌤️ Weather"),15.5f,true,TEXT),
+                new LinearLayout.LayoutParams(0,-2,1f));
+        TextView refresh=tv("🔄",16,false,ACCENT2);
+        refresh.setOnClickListener(v->fetchWeather(true));
+        head.addView(refresh);
+        c.addView(head);
+        gap(c,6);
+        if(wxTime>0){
+            float temp=sp().getFloat("wx_temp",0);
+            int code=sp().getInt("wx_code",0);
+            int rain=sp().getInt("wx_rain",-1);
+            String place=sp().getString("wx_place","");
+            c.addView(tv(String.format(Locale.US,"%.0f°C",temp)+" • "
+                    +(bn()?Weather.conditionBn(code):Weather.conditionEn(code))
+                    +(rain>=0?t(" • বৃষ্টির সম্ভাবনা "," • Rain chance ")+bnNum(String.valueOf(rain))+"%":""),
+                    15,true,TEXT));
+            gap(c,3);
+            c.addView(tv((place.isEmpty()?"":place+" • ")
+                    +t("শেষ হালনাগাদ: ","Updated: ")
+                    +new SimpleDateFormat("h:mm a",Locale.ENGLISH).format(new Date(wxTime)),
+                    11.5f,false,MUTED));
+        }else{
+            c.addView(tv(t("আবহাওয়া দেখতে internet লাগবে। Location চালু করুন অথবা শহরের নাম দিন।",
+                    "Weather needs internet. Enable location or enter your city."),12.5f,false,MUTED));
+        }
+        gap(c,9);
+        LinearLayout btnRow=row();
+        Button cityBtn=btn(t("🏙️ শহর বেছে নিন","🏙️ Choose city"),false);
+        cityBtn.setOnClickListener(v->
+            inputDialog(t("শহরের নাম (English-এ)","City name"),sp().getString("wx_city",""),false,city->{
+                if(city.isEmpty()) return;
+                Toast.makeText(this,t("আবহাওয়া আনা হচ্ছে…","Fetching weather…"),Toast.LENGTH_SHORT).show();
+                Weather.geocodeCity(this,city,(ok,err)->handler.post(()->{
+                    Toast.makeText(this,ok?t("✅ আবহাওয়া হালনাগাদ হয়েছে।","✅ Weather updated.")
+                            :t("শহর পাওয়া যায়নি বা internet নেই।","City not found or no internet."),
+                            Toast.LENGTH_LONG).show();
+                    render();
+                }));
+            }));
+        btnRow.addView(cityBtn,new LinearLayout.LayoutParams(0,-2,1f));
+        gapH(btnRow,8);
+        Button locBtn=btn(t("📍 আমার Location","📍 My location"),false);
+        locBtn.setOnClickListener(v->{
+            if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    !=PackageManager.PERMISSION_GRANTED){
+                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION},9);
+            }else fetchWeather(true);
+        });
+        btnRow.addView(locBtn,new LinearLayout.LayoutParams(0,-2,1f));
+        c.addView(btnRow,lpW());
+    }
+    void fetchWeather(boolean announce){
+        float lat=sp().getFloat("wx_lat",0), lon=sp().getFloat("wx_lon",0);
+        String city=sp().getString("wx_city","");
+        if(lat==0&&lon==0){
+            if(!city.isEmpty()){
+                Weather.geocodeCity(this,city,(ok,err)->handler.post(this::render));
+            }else if(announce){
+                Toast.makeText(this,t("আগে শহর বেছে নিন বা Location চালু করুন।",
+                        "Choose a city or enable location first."),Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        long last=sp().getLong("wx_time",0);
+        if(!announce&&System.currentTimeMillis()-last<30*60_000L) return;
+        Weather.fetch(this,lat,lon,city,(ok,err)->handler.post(()->{
+            if(announce) Toast.makeText(this,ok?t("✅ আবহাওয়া হালনাগাদ হয়েছে।","✅ Weather updated.")
+                    :t("ইন্টারনেট নেই — আগের তথ্যই দেখাচ্ছে।","No internet — showing last data."),
+                    Toast.LENGTH_LONG).show();
+            render();
+        }));
+    }
+
     void screenSession(LinearLayout root,String kind){
         boolean isRun=kind.equals("run");
         Db db=Db.get(this);
         Db.Day today=db.day(Db.today());
         int todaySteps=isRun?today.run:today.walk;
         double todayDistM=Prefs.distanceM(this,todaySteps);
-        // today's time estimate: steps / typical cadence (run 160/min, walk 100/min)
         long todaySec=Math.round(todaySteps/(isRun?160.0:100.0)*60);
+        boolean big=sp().getBoolean("big_number",false);
+
+        addWeatherCard(root);
 
         LinearLayout c=card(root);
-        c.addView(tv(isRun?"🏃 Running":"🚶 Walking",17.5f,true,TEXT));
+        LinearLayout head=row();
+        head.addView(tv(isRun?"🏃 Running":"🚶 Walking",17.5f,true,TEXT),
+                new LinearLayout.LayoutParams(0,-2,1f));
+        head.addView(pill("● Offline"));
+        c.addView(head);
         gap(c,8);
+        float cadence=sp().getFloat("last_cadence",0);
         String[][] todayRows={
             {t("আজকের সময় (আনুমানিক)","Time today (approx.)"),fmtDuration(todaySec)},
             {t("আজকের দূরত্ব","Distance today"),Prefs.formatDistanceM(this,todayDistM)},
             {"Steps",fmtInt(todaySteps)},
             {"Pace",fmtPace(todayDistM,todaySec)},
+            {"Cadence",cadence>0?Math.round(cadence)+" spm":"—"},
         };
         for(String[] r:todayRows){
             LinearLayout line=row();
@@ -2407,34 +3093,136 @@ public class MainActivity extends Activity {
             line.addView(tv(r[1],15,true,TEXT));
             c.addView(line);
         }
+        if(sp().getBoolean("has_barometer",false)){
+            LinearLayout line=row();
+            LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(7);
+            line.setLayoutParams(p);
+            line.addView(tv("⛰️ Elevation gain",13.5f,false,MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+            line.addView(tv(Math.round(sp().getFloat("session_elev_gain",0))+" m",15,true,TEXT));
+            c.addView(line);
+        }
         gap(c,6);
-        c.addView(tv(t("Distance Steps × Height থেকে ধরা দৈর্ঘ্য দিয়ে হিসাব করা, GPS ছাড়া — সম্পূর্ণ offline।",
-                "Distance is steps × stride from your height, no GPS — fully offline."),11.5f,false,MUTED));
+        c.addView(tv(t("Distance Steps × Height থেকে ধরা দৈর্ঘ্য দিয়ে হিসাব করা, GPS ছাড়া — সম্পূর্ণ offline। GPS চালু করলে আসল Route ও GPS Distance-ও পাবেন।",
+                "Distance is steps × stride from your height, no GPS — fully offline. Turn GPS on for a real route and GPS distance."),11.5f,false,MUTED));
+
+        // GPS toggle
+        LinearLayout gpsCard=card(root);
+        boolean gpsOn=sp().getBoolean("gps_enabled",false);
+        toggleRow(gpsCard,"🛰️","GPS Route",
+            t("ব্যাটারি বেশি খরচ হবে, Map-এর ছবি প্রথমবার internet থেকে আসবে। বন্ধ থাকলে সম্পূর্ণ offline।",
+              "Uses more battery; map tiles need internet the first time. Off = fully offline."),
+            gpsOn,()->{
+                if(!gpsOn&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                        !=PackageManager.PERMISSION_GRANTED){
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION},9);
+                }
+                sp().edit().putBoolean("gps_enabled",!gpsOn).apply();
+                StepService.refreshNotification(this);
+                render();
+            });
+        if(gpsOn){
+            gpsCard.addView(tv(t("GPS Distance: ","GPS distance: ")
+                    +Prefs.formatDistanceM(this,sp().getFloat("session_gps_m",0)),13,true,ACCENT2));
+        }
 
         // live session
         long startTs=sp().getLong(kind+"_start_ts",0);
         boolean active=startTs>0;
+        boolean paused=sessionPaused(kind);
         LinearLayout sc=card(root);
-        sc.addView(tv(active?t("⏱️ চলছে…","⏱️ In progress…")
-                :t(isRun?"নতুন Run শুরু করুন":"নতুন Walk শুরু করুন",
-                    isRun?"Start a new run":"Start a new walk"),16,true,TEXT));
-        if(active){
-            long elapsedSec=Math.max(0,(System.currentTimeMillis()-startTs)/1000);
-            int startSteps=sp().getInt(kind+"_start_steps",0);
-            int sessionSteps=Math.max(0,today.steps-startSteps);
-            double sessionDistM=Prefs.distanceM(this,sessionSteps);
-            double speedMs=elapsedSec>0?sessionDistM/elapsedSec:0;
+        if(countdownEndAt>System.currentTimeMillis()&&countdownKind.equals(kind)){
+            long remain=(countdownEndAt-System.currentTimeMillis()+999)/1000;
+            TextView cd=tv(String.valueOf(remain),64,true,ACCENT2);
+            cd.setGravity(Gravity.CENTER);
+            sc.addView(cd);
+            TextView ready=tv(t("প্রস্তুত হোন…","Get ready…"),14,false,MUTED);
+            ready.setGravity(Gravity.CENTER);
+            sc.addView(ready);
+            if(remain<=1){
+                handler.postDelayed(()->{ countdownEndAt=0; startSession(kind); },1000);
+            }
+        }else if(active){
+            long elapsedSec=sessionElapsedSec(kind);
+            int sessionSteps=Math.max(0,today.steps-sp().getInt(kind+"_start_steps",0));
+            double distM=Prefs.distanceM(this,sessionSteps);
+            // auto-pause / auto-resume
+            if(sp().getBoolean("auto_pause",false)){
+                int lastStepsSeen=sp().getInt(kind+"_autopause_steps",-1);
+                long lastChange=sp().getLong(kind+"_autopause_at",System.currentTimeMillis());
+                if(sessionSteps!=lastStepsSeen){
+                    sp().edit().putInt(kind+"_autopause_steps",sessionSteps)
+                            .putLong(kind+"_autopause_at",System.currentTimeMillis()).apply();
+                    if(paused&&sp().getBoolean(kind+"_auto_paused",false)){
+                        sp().edit().putBoolean(kind+"_auto_paused",false).apply();
+                        resumeSession(kind); paused=false;
+                    }
+                }else if(!paused&&System.currentTimeMillis()-lastChange>15000){
+                    sp().edit().putBoolean(kind+"_auto_paused",true).apply();
+                    pauseSession(kind); paused=true;
+                }
+            }
+            sessionTick(kind,sessionSteps,distM,elapsedSec);
+            double speedMs=elapsedSec>0?distM/elapsedSec:0;
             double speed=Prefs.mile(this)?speedMs*2.23694:speedMs*3.6;
+            sc.addView(tv(paused?t("⏸️ বিরতিতে আছে","⏸️ Paused"):t("⏱️ চলছে…","⏱️ In progress…"),16,true,TEXT));
+            // warm up / cool down / interval phase
+            int warmMin=sp().getInt("warmup_min",0), coolMin=sp().getInt("cooldown_min",0);
+            double targetM=sp().getFloat("target_dist_km",0)*1000.0;
+            String phase=null;
+            if(warmMin>0&&elapsedSec<warmMin*60L)
+                phase=t("🔥 Warm Up বাকি ","🔥 Warm up left ")+fmtDuration(warmMin*60L-elapsedSec);
+            else if(coolMin>0&&targetM>0&&distM>=targetM)
+                phase=t("🧊 Cool Down করুন","🧊 Cool down now");
+            String interval=intervalPhase(elapsedSec);
+            if(interval!=null) phase=phase==null?interval:phase+" • "+interval;
+            if(phase!=null){ gap(sc,5); sc.addView(tv(phase,13.5f,true,ACCENT2)); }
             gap(sc,8);
-            TextView timer=tv(fmtDuration(elapsedSec),36,true,ACCENT2);
+            TextView timer=tv(fmtDuration(elapsedSec),big?56:36,true,ACCENT2);
             timer.setGravity(Gravity.CENTER);
             sc.addView(timer);
+            TextView distBig=tv(Prefs.formatDistanceM(this,distM),big?40:24,true,TEXT);
+            distBig.setGravity(Gravity.CENTER);
+            sc.addView(distBig);
             gap(sc,8);
+            // goal countdown
+            long targetSec=sp().getInt("target_time_min",0)*60L;
+            if(targetM>0||targetSec>0){
+                String goalText="";
+                if(targetM>0) goalText+=t("লক্ষ্য থেকে বাকি ","To goal: ")
+                        +Prefs.formatDistanceM(this,Math.max(0,targetM-distM));
+                if(targetSec>0) goalText+=(goalText.isEmpty()?"":" • ")
+                        +t("সময় বাকি ","Time left ")+fmtDuration(Math.max(0,targetSec-elapsedSec));
+                sc.addView(tv("🎯 "+goalText,13,true,ACCENT2));
+                gap(sc,6);
+            }
+            // race vs best run
+            List<Db.Session> past=db.sessions(kind);
+            if(!past.isEmpty()&&distM>100){
+                Db.Session best=null; double bestPace=Double.MAX_VALUE;
+                for(Db.Session ss:past){
+                    if(ss.distanceM>500){
+                        double pace=ss.durationSec/(ss.distanceM/1000.0);
+                        if(pace<bestPace){ bestPace=pace; best=ss; }
+                    }
+                }
+                if(best!=null){
+                    long bestAtThisDist=Math.round(bestPace*(distM/1000.0));
+                    long diff=bestAtThisDist-elapsedSec;
+                    sc.addView(tv(diff>=0
+                        ?t("🏁 সেরা Run-এর চেয়ে ","🏁 Ahead of best by ")+fmtDuration(diff)
+                        :t("🏁 সেরা Run-এর চেয়ে পিছিয়ে ","🏁 Behind best by ")+fmtDuration(-diff),
+                        13,true,diff>=0?ACCENT2:Color.parseColor("#F59E0B")));
+                    gap(sc,6);
+                }
+            }
             String[][] liveRows={
-                {t("দূরত্ব","Distance"),Prefs.formatDistanceM(this,sessionDistM)},
                 {"Steps",fmtInt(sessionSteps)},
+                {"Cadence",cadence>0?Math.round(cadence)+" spm":"—"},
                 {"Speed",String.format(Locale.US,"%.1f %s",speed,Prefs.mile(this)?"mile/h":"km/h")},
-                {"Pace",fmtPace(sessionDistM,elapsedSec)},
+                {"Pace",fmtPace(distM,elapsedSec)},
+                {"Calories",Math.round(Prefs.calories(this,sessionSteps))+" kcal"
+                    +(sp().getInt("cal_target",0)>0?" / "+sp().getInt("cal_target",0):"")},
             };
             for(String[] r:liveRows){
                 LinearLayout line=row();
@@ -2444,38 +3232,105 @@ public class MainActivity extends Activity {
                 line.addView(tv(r[1],15,true,TEXT));
                 sc.addView(line);
             }
+            // splits
+            String splits=sp().getString(kind+"_splits","");
+            if(!splits.isEmpty()){
+                gap(sc,10);
+                sc.addView(tv("Splits ("+(Prefs.mile(this)?"mile":"km")+")",14,true,TEXT));
+                String[] parts=splits.split(",");
+                long prev=0;
+                for(int i=0;i<parts.length;i++){
+                    long at=Long.parseLong(parts[i]);
+                    LinearLayout line=row();
+                    LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(5);
+                    line.setLayoutParams(p);
+                    line.addView(tv((i+1)+" "+(Prefs.mile(this)?"mile":"km"),13,false,MUTED),
+                            new LinearLayout.LayoutParams(0,-2,1f));
+                    line.addView(tv(fmtDuration(at-prev),13.5f,true,TEXT));
+                    sc.addView(line);
+                    prev=at;
+                }
+            }
+            // speed graph
+            String samples=sp().getString(kind+"_speed_samples","");
+            if(samples.contains(",")){
+                gap(sc,10);
+                sc.addView(tv(t("Speed Graph (km/h)","Speed Graph (km/h)"),14,true,TEXT));
+                String[] sp2=samples.split(",");
+                int[] vals=new int[sp2.length]; String[] labs=new String[sp2.length];
+                for(int i=0;i<sp2.length;i++){ vals[i]=Integer.parseInt(sp2[i]); labs[i]=""; }
+                BarChart chart=new BarChart(vals,labs);
+                chart.highlight=vals.length-1;
+                sc.addView(chart);
+            }
             gap(sc,12);
-            Button stop=btn(t("⏹️ শেষ করুন ও সেভ করুন","⏹️ Stop & Save"),true);
-            stop.setOnClickListener(v->{
-                long dur=Math.max(0,(System.currentTimeMillis()-startTs)/1000);
-                int st=Math.max(0,Db.get(this).day(Db.today()).steps-startSteps);
-                Db.get(this).addSession(kind,startTs,(int)dur,st,Prefs.distanceM(this,st));
-                sp().edit().remove(kind+"_start_ts").remove(kind+"_start_steps").apply();
-                Toast.makeText(this,t("✅ সেভ হয়েছে: ","✅ Saved: ")+fmtDuration(dur)+" • "
-                        +Prefs.formatDistance(this,st),Toast.LENGTH_LONG).show();
+            Button pauseBtn=btn(paused?t("▶️ আবার শুরু করুন","▶️ Resume"):t("⏸️ বিরতি দিন","⏸️ Pause"),false);
+            if(big){ pauseBtn.setTextSize(ts(20)); pad(pauseBtn,14,16,14,16); }
+            pauseBtn.setOnClickListener(v->{
+                if(sessionPaused(kind)) resumeSession(kind); else pauseSession(kind);
                 render();
             });
+            sc.addView(pauseBtn,lpW());
+            gap(sc,8);
+            Button stop=btn(t("⏹️ শেষ করুন ও সেভ করুন","⏹️ Stop & Save"),true);
+            stop.setOnClickListener(v->stopAndSaveSession(kind));
             sc.addView(stop,lpW());
             gap(sc,8);
             Button cancel=btn(t("বাতিল করুন (সেভ হবে না)","Cancel (don't save)"),false);
-            cancel.setOnClickListener(v->{
-                sp().edit().remove(kind+"_start_ts").remove(kind+"_start_steps").apply();
-                render();
-            });
+            cancel.setOnClickListener(v->{ clearSession(kind); StepService.refreshNotification(this); render(); });
             sc.addView(cancel,lpW());
         }else{
+            sc.addView(tv(t(isRun?"নতুন Run শুরু করুন":"নতুন Walk শুরু করুন",
+                    isRun?"Start a new run":"Start a new walk"),16,true,TEXT));
             gap(sc,6);
-            sc.addView(tv(t("Start চাপলে Timer, Distance, Speed আর Pace সরাসরি দেখাবে। শেষ হলে Stop চাপলেই সেভ হয়ে যাবে।",
-                    "Tap Start for a live timer, distance, speed and pace. Tap Stop to save."),12.5f,false,MUTED));
+            sc.addView(tv(t("Start চাপলে Timer, Distance, Speed, Pace আর Splits সরাসরি দেখাবে। শেষ হলে Stop চাপলেই সেভ হয়ে যাবে।",
+                    "Tap Start for live timer, distance, speed, pace and splits. Tap Stop to save."),12.5f,false,MUTED));
             gap(sc,11);
             Button start=btn(isRun?t("▶️ Run শুরু করুন","▶️ Start Run"):t("▶️ Walk শুরু করুন","▶️ Start Walk"),true);
             start.setOnClickListener(v->{
-                sp().edit().putLong(kind+"_start_ts",System.currentTimeMillis())
-                        .putInt(kind+"_start_steps",Db.get(this).day(Db.today()).steps).apply();
-                render();
+                if(sp().getBoolean("countdown_on",true)){
+                    countdownKind=kind;
+                    countdownEndAt=System.currentTimeMillis()+3000;
+                    beep(200);
+                    render();
+                }else startSession(kind);
             });
             sc.addView(start,lpW());
         }
+        // music controls + metronome + big number
+        LinearLayout tools=card(root);
+        tools.addView(tv(t("🎵 Music ও অন্যান্য","🎵 Music & more"),15.5f,true,TEXT));
+        gap(tools,9);
+        LinearLayout musicRow=row();
+        String[][] music={{"⏮️","prev"},{"⏯️","play"},{"⏭️","next"}};
+        for(String[] m:music){
+            Button mb=btn(m[0],false);
+            LinearLayout.LayoutParams p=lp(0,-2); p.weight=1; p.rightMargin=dp(6);
+            mb.setLayoutParams(p);
+            final String act=m[1];
+            mb.setOnClickListener(v->mediaKey(act));
+            musicRow.addView(mb);
+        }
+        tools.addView(musicRow,lpW());
+        toggleRow(tools,"🔢",t("বড় সংখ্যা (Big Number)","Big Number Mode"),
+            t("Timer আর Distance বড় করে দেখাবে।","Shows timer and distance extra large."),
+            big,()->{ sp().edit().putBoolean("big_number",!big).apply(); render(); });
+        toggleRow(tools,"🎼","Metronome",
+            t("তালে তালে শব্দ হবে (Run Settings-এ গতি বদলান)।","Beeps at your set cadence (change in Run Settings)."),
+            metronomeOn,()->{ metronomeOn=!metronomeOn; if(metronomeOn) metronomeTick(); render(); });
+        LinearLayout navRow=row();
+        Button rsBtn=btn("⚙️ Run Settings",false);
+        rsBtn.setOnClickListener(v->go("runsettings"));
+        navRow.addView(rsBtn,new LinearLayout.LayoutParams(0,-2,1f));
+        gapH(navRow,8);
+        Button stBtn=btn(t("📊 Run-এর হিসাব","📊 Run Stats"),false);
+        stBtn.setOnClickListener(v->go("runstats"));
+        navRow.addView(stBtn,new LinearLayout.LayoutParams(0,-2,1f));
+        tools.addView(navRow,lpW());
+        gap(tools,8);
+        Button guideBtn=btn(t("🧘 Stretching, Breathing ও Plan","🧘 Stretching, Breathing & Plans"),false);
+        guideBtn.setOnClickListener(v->go("guides"));
+        tools.addView(guideBtn,lpW());
 
         // saved history
         List<Db.Session> sessions=db.sessions(kind);
@@ -2493,12 +3348,602 @@ public class MainActivity extends Activity {
             LinearLayout mid=col();
             mid.addView(tv(new SimpleDateFormat("d MMM yyyy, h:mm a",Locale.ENGLISH)
                     .format(new Date(ss.ts)),13.5f,true,TEXT));
-            mid.addView(tv("⏱️ "+fmtDuration(ss.durationSec)+" • 👣 "+fmtInt(ss.steps)+" Steps • Pace "
-                    +fmtPace(ss.distanceM,ss.durationSec),12,false,MUTED));
+            mid.addView(tv("⏱️ "+fmtDuration(ss.durationSec)+" • 👣 "+fmtInt(ss.steps)
+                    +" Steps • Pace "+fmtPace(ss.distanceM,ss.durationSec)
+                    +(ss.effort>0?" • Effort "+ss.effort+"/10":"")
+                    +(ss.gpsDistanceM>0?" • GPS "+Prefs.formatDistanceM(this,ss.gpsDistanceM):""),
+                    12,false,MUTED));
+            if(ss.notes!=null&&!ss.notes.isEmpty())
+                mid.addView(tv("📝 "+ss.notes,12,false,MUTED));
             line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
             line.addView(tv(Prefs.formatDistanceM(this,ss.distanceM),15,true,ACCENT2));
             r.addView(line);
+            r.setOnClickListener(v->sessionActions(ss,kind));
         }
+    }
+    void mediaKey(String act){
+        try{
+            android.media.AudioManager am=(android.media.AudioManager)getSystemService(AUDIO_SERVICE);
+            int code=act.equals("next")?android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+                    :act.equals("prev")?android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                    :android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+            am.dispatchMediaKeyEvent(new android.view.KeyEvent(
+                    android.view.KeyEvent.ACTION_DOWN,code));
+            am.dispatchMediaKeyEvent(new android.view.KeyEvent(
+                    android.view.KeyEvent.ACTION_UP,code));
+        }catch(Exception ignored){}
+    }
+    void metronomeTick(){
+        if(!metronomeOn) return;
+        beep(80);
+        int bpm=sp().getInt("metronome_bpm",170);
+        handler.postDelayed(this::metronomeTick,Math.max(200,60000/Math.max(60,bpm)));
+    }
+
+    // ---------- RUN SETTINGS ----------
+    void screenRunSettings(LinearLayout root){
+        LinearLayout c=card(root);
+        c.addView(tv(t("লক্ষ্য (Target)","Targets"),16,true,TEXT));
+        settingRow(c,"🎯",t("Distance Target","Distance Target"),t("পূরণ হলে শব্দ ও কাঁপুনি হবে","Sound + vibration when reached"),
+            sp().getFloat("target_dist_km",0)>0?Prefs.formatDistanceM(this,sp().getFloat("target_dist_km",0)*1000):t("বন্ধ","Off"),
+            ()->inputDialog(t("Distance Target (km, 0 = বন্ধ)","Distance target (km, 0 = off)"),
+                String.valueOf(sp().getFloat("target_dist_km",0)),true,v->{
+                    try{ sp().edit().putFloat("target_dist_km",Float.parseFloat(v)).apply(); render(); }catch(Exception ignored){}
+                }));
+        settingRow(c,"⏱️",t("Time Target","Time Target"),t("মিনিটে","In minutes"),
+            sp().getInt("target_time_min",0)>0?bnNum(String.valueOf(sp().getInt("target_time_min",0)))+" min":t("বন্ধ","Off"),
+            ()->inputDialog(t("Time Target (মিনিট, 0 = বন্ধ)","Time target (minutes, 0 = off)"),
+                String.valueOf(sp().getInt("target_time_min",0)),true,v->{
+                    try{ sp().edit().putInt("target_time_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                }));
+        settingRow(c,"🔥",t("Calories Target","Calories Target"),t("এক Run-এ কত kcal","kcal per run"),
+            sp().getInt("cal_target",0)>0?sp().getInt("cal_target",0)+" kcal":t("বন্ধ","Off"),
+            ()->inputDialog("Calories Target (kcal, 0 = off)",
+                String.valueOf(sp().getInt("cal_target",0)),true,v->{
+                    try{ sp().edit().putInt("cal_target",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                }));
+        settingRow(c,"📅",t("সাপ্তাহিক Run Goal","Weekly Run Goal"),t("সপ্তাহে মোট কত km দৌড়","Total run km per week"),
+            sp().getFloat("weekly_run_km",0)>0?sp().getFloat("weekly_run_km",0)+" km":t("বন্ধ","Off"),
+            ()->inputDialog(t("সাপ্তাহিক Goal (km, 0 = বন্ধ)","Weekly goal (km, 0 = off)"),
+                String.valueOf(sp().getFloat("weekly_run_km",0)),true,v->{
+                    try{ sp().edit().putFloat("weekly_run_km",Float.parseFloat(v)).apply(); render(); }catch(Exception ignored){}
+                }));
+        settingRow(c,"🏆",t("মাসিক Challenge","Monthly Challenge"),t("মাসে মোট কত km","Total km this month"),
+            sp().getFloat("monthly_km",0)>0?sp().getFloat("monthly_km",0)+" km":t("বন্ধ","Off"),
+            ()->inputDialog(t("মাসিক Challenge (km, 0 = বন্ধ)","Monthly challenge (km, 0 = off)"),
+                String.valueOf(sp().getFloat("monthly_km",0)),true,v->{
+                    try{ sp().edit().putFloat("monthly_km",Float.parseFloat(v)).apply(); render(); }catch(Exception ignored){}
+                }));
+
+        LinearLayout c2=card(root);
+        c2.addView(tv(t("Run-এর সময়","During a run"),16,true,TEXT));
+        toggleRow(c2,"3️⃣","Countdown",t("Start-এর আগে ৩-২-১ গণনা","3-2-1 before starting"),
+            sp().getBoolean("countdown_on",true),()->{
+                sp().edit().putBoolean("countdown_on",!sp().getBoolean("countdown_on",true)).apply(); render(); });
+        toggleRow(c2,"⏸️","Auto-Pause",t("থামলে নিজে থেকে বিরতি, চললে আবার শুরু","Pauses when you stop, resumes when you move"),
+            sp().getBoolean("auto_pause",false),()->{
+                sp().edit().putBoolean("auto_pause",!sp().getBoolean("auto_pause",false)).apply(); render(); });
+        toggleRow(c2,"🔊",t("Voice Announcement","Voice Announcement"),
+            t("প্রতি km/mile-এ মুখে বলবে (না থাকলে শব্দ ও কাঁপুনি)","Speaks each km/mile (else beep + vibration)"),
+            sp().getBoolean("voice_on",false),()->{
+                sp().edit().putBoolean("voice_on",!sp().getBoolean("voice_on",false)).apply(); render(); });
+        settingRow(c2,"🎼","Metronome গতি (BPM)",t("তালের গতি","Beat speed"),
+            String.valueOf(sp().getInt("metronome_bpm",170)),
+            ()->inputDialog("Metronome BPM (120-200)",String.valueOf(sp().getInt("metronome_bpm",170)),true,v->{
+                try{ int b=Integer.parseInt(v); if(b>=60&&b<=240){ sp().edit().putInt("metronome_bpm",b).apply(); render(); } }catch(Exception ignored){}
+            }));
+        settingRow(c2,"📏",t("Distance Alert","Distance Alert"),t("কত মিটার পর পর কাঁপুনি","Vibrate every X meters"),
+            sp().getInt("dist_alert_m",500)>0?sp().getInt("dist_alert_m",500)+" m":t("বন্ধ","Off"),
+            ()->showPicker("Distance Alert",new String[]{t("বন্ধ","Off"),"250 m","500 m","1000 m"},
+                sp().getInt("dist_alert_m",500)==0?0:sp().getInt("dist_alert_m",500)==250?1
+                        :sp().getInt("dist_alert_m",500)==1000?3:2,
+                idx->{ sp().edit().putInt("dist_alert_m",new int[]{0,250,500,1000}[idx]).apply(); render(); }));
+        settingRow(c2,"🐢","Pace Alert",t("Pace এর চেয়ে ধীর হলে জানাবে (সেকেন্ড/km)","Warn if slower than this pace (sec/km)"),
+            sp().getInt("pace_target_sec",0)>0?fmtDuration(sp().getInt("pace_target_sec",0))+" /km":t("বন্ধ","Off"),
+            ()->inputDialog("Pace target (seconds per km, 0 = off; 360 = 6:00/km)",
+                String.valueOf(sp().getInt("pace_target_sec",0)),true,v->{
+                    try{ sp().edit().putInt("pace_target_sec",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                }));
+        settingRow(c2,"💧",t("পানি পানের Reminder","Hydration Reminder"),t("Run-এর সময় কত মিনিট পর পর","Every X minutes during a run"),
+            sp().getInt("hydration_min",0)>0?bnNum(String.valueOf(sp().getInt("hydration_min",0)))+" min":t("বন্ধ","Off"),
+            ()->inputDialog(t("কত মিনিট পর পর (0 = বন্ধ)","Every X minutes (0 = off)"),
+                String.valueOf(sp().getInt("hydration_min",0)),true,v->{
+                    try{ sp().edit().putInt("hydration_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                }));
+        settingRow(c2,"🔥","Warm Up",t("শুরুতে কত মিনিট","Minutes at the start"),
+            sp().getInt("warmup_min",0)>0?bnNum(String.valueOf(sp().getInt("warmup_min",0)))+" min":t("বন্ধ","Off"),
+            ()->inputDialog("Warm Up (minutes, 0 = off)",String.valueOf(sp().getInt("warmup_min",0)),true,v->{
+                try{ sp().edit().putInt("warmup_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+            }));
+        settingRow(c2,"🧊","Cool Down",t("লক্ষ্য পূরণের পর মনে করিয়ে দেবে","Reminds after target is reached"),
+            sp().getInt("cooldown_min",0)>0?bnNum(String.valueOf(sp().getInt("cooldown_min",0)))+" min":t("বন্ধ","Off"),
+            ()->inputDialog("Cool Down (minutes, 0 = off)",String.valueOf(sp().getInt("cooldown_min",0)),true,v->{
+                try{ sp().edit().putInt("cooldown_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+            }));
+
+        LinearLayout c3=card(root);
+        c3.addView(tv("Interval Training",16,true,TEXT));
+        settingRow(c3,"🏃",t("দৌড়ের সময়","Run minutes"),t("প্রতি ধাপে","Each round"),
+            bnNum(String.valueOf(sp().getInt("interval_run_min",0)))+" min",
+            ()->inputDialog("Run minutes (0 = off)",String.valueOf(sp().getInt("interval_run_min",0)),true,v->{
+                try{ sp().edit().putInt("interval_run_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+            }));
+        settingRow(c3,"🚶",t("হাঁটার সময়","Walk minutes"),t("প্রতি ধাপে","Each round"),
+            bnNum(String.valueOf(sp().getInt("interval_walk_min",0)))+" min",
+            ()->inputDialog("Walk minutes (0 = off)",String.valueOf(sp().getInt("interval_walk_min",0)),true,v->{
+                try{ sp().edit().putInt("interval_walk_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+            }));
+        settingRow(c3,"🔁",t("কতবার (Rounds)","Rounds"),t("মোট ধাপ","Total rounds"),
+            bnNum(String.valueOf(sp().getInt("interval_rounds",0))),
+            ()->inputDialog("Rounds (0 = off)",String.valueOf(sp().getInt("interval_rounds",0)),true,v->{
+                try{ sp().edit().putInt("interval_rounds",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+            }));
+
+        LinearLayout c4=card(root);
+        c4.addView(tv(t("জুতা (Shoe)","Shoe"),16,true,TEXT));
+        settingRow(c4,"👟",t("জুতার নাম","Shoe name"),t("কোন জুতা পরে দৌড়ান","Your running shoe"),
+            sp().getString("shoe_name",t("বসানো হয়নি","Not set")),
+            ()->inputDialog(t("জুতার নাম","Shoe name"),sp().getString("shoe_name",""),false,v->{
+                sp().edit().putString("shoe_name",v).apply(); render();
+            }));
+        gap(c4,8);
+        c4.addView(tv(t("এই জুতায় মোট: ","Mileage on this shoe: ")
+                +String.format(Locale.US,"%.1f km",sp().getFloat("shoe_km",0))
+                +(sp().getFloat("shoe_km",0)>=600?t(" — নতুন জুতা নেওয়ার সময় হয়েছে!"," — time for new shoes!"):""),
+                13.5f,true,ACCENT2));
+        gap(c4,9);
+        Button shoeReset=btn(t("নতুন জুতা — হিসাব ০ করুন","New shoe — reset mileage"),false);
+        shoeReset.setOnClickListener(v->{
+            sp().edit().putFloat("shoe_km",0).apply(); render();
+        });
+        c4.addView(shoeReset,lpW());
+
+        LinearLayout c5=card(root);
+        c5.addView(tv("GPS & Weather",16,true,TEXT));
+        boolean gpsOn=sp().getBoolean("gps_enabled",false);
+        toggleRow(c5,"🛰️","GPS Route",
+            t("ব্যাটারি বেশি খরচ হবে। Map-এর ছবি প্রথমবার internet থেকে আসবে, পরে cache থেকে চলবে।",
+              "Uses more battery. Map tiles load from internet first, then from cache."),
+            gpsOn,()->{
+                if(!gpsOn&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                        !=PackageManager.PERMISSION_GRANTED){
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION},9);
+                }
+                sp().edit().putBoolean("gps_enabled",!gpsOn).apply();
+                StepService.refreshNotification(this); render();
+            });
+        settingRow(c5,"🏙️",t("আবহাওয়ার শহর","Weather city"),t("Location না দিলে শহর দিয়ে চলবে","Used when location is off"),
+            sp().getString("wx_city",t("বসানো হয়নি","Not set")),
+            ()->inputDialog(t("শহরের নাম (English-এ)","City name"),sp().getString("wx_city",""),false,city->{
+                if(city.isEmpty()) return;
+                Weather.geocodeCity(this,city,(ok,err)->handler.post(()->{
+                    Toast.makeText(this,ok?t("✅ শহর সেভ হয়েছে।","✅ City saved.")
+                            :t("শহর পাওয়া যায়নি বা internet নেই।","City not found or no internet."),
+                            Toast.LENGTH_LONG).show();
+                    render();
+                }));
+            }));
+    }
+
+    // ---------- RUN STATS ----------
+    void screenRunStats(LinearLayout root){
+        Db db=Db.get(this);
+        List<Db.Session> runs=db.sessions("run");
+        long now=System.currentTimeMillis();
+        double weekM=0,monthM=0,yearM=0,totalM=0,morningM=0,eveningM=0;
+        Calendar cal=Calendar.getInstance();
+        int thisMonth=cal.get(Calendar.MONTH), thisYear=cal.get(Calendar.YEAR);
+        java.util.Set<String> runDays=new java.util.HashSet<>();
+        for(Db.Session ss:runs){
+            totalM+=ss.distanceM;
+            if(now-ss.ts<7L*86400000) weekM+=ss.distanceM;
+            Calendar c2=Calendar.getInstance(); c2.setTimeInMillis(ss.ts);
+            if(c2.get(Calendar.MONTH)==thisMonth&&c2.get(Calendar.YEAR)==thisYear) monthM+=ss.distanceM;
+            if(c2.get(Calendar.YEAR)==thisYear) yearM+=ss.distanceM;
+            int hour=c2.get(Calendar.HOUR_OF_DAY);
+            if(hour<12) morningM+=ss.distanceM; else eveningM+=ss.distanceM;
+            runDays.add(new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date(ss.ts)));
+        }
+        // run streak
+        int streak=0;
+        Calendar dayCal=Calendar.getInstance();
+        for(int i=0;i<365;i++){
+            String key=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(dayCal.getTime());
+            if(runDays.contains(key)) streak++;
+            else if(i>0) break;
+            dayCal.add(Calendar.DAY_OF_YEAR,-1);
+        }
+        LinearLayout c=card(root);
+        c.addView(tv(t("📊 Run-এর হিসাব","📊 Run Stats"),17,true,TEXT));
+        gap(c,6);
+        String[][] rows={
+            {t("এই সপ্তাহে","This week"),Prefs.formatDistanceM(this,weekM)
+                +(sp().getFloat("weekly_run_km",0)>0?" / "+sp().getFloat("weekly_run_km",0)+" km":"")},
+            {t("এই মাসে (Challenge)","This month (challenge)"),Prefs.formatDistanceM(this,monthM)
+                +(sp().getFloat("monthly_km",0)>0?" / "+sp().getFloat("monthly_km",0)+" km":"")},
+            {t("এই বছরে মোট","This year total"),Prefs.formatDistanceM(this,yearM)},
+            {t("সব মিলিয়ে মোট","All-time total"),Prefs.formatDistanceM(this,totalM)},
+            {"🔥 Run Streak",bnNum(String.valueOf(streak))+t(" দিন"," days")},
+            {t("🌅 সকালে দৌড়","🌅 Morning runs"),Prefs.formatDistanceM(this,morningM)},
+            {t("🌇 বিকাল/সন্ধ্যায় দৌড়","🌇 Evening runs"),Prefs.formatDistanceM(this,eveningM)},
+            {"👟 "+sp().getString("shoe_name",t("জুতা","Shoe")),
+                String.format(Locale.US,"%.1f km",sp().getFloat("shoe_km",0))},
+        };
+        for(String[] r:rows){
+            LinearLayout line=row();
+            LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(8);
+            line.setLayoutParams(p);
+            line.addView(tv(r[0],13.5f,false,MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+            line.addView(tv(r[1],14.5f,true,TEXT));
+            c.addView(line);
+        }
+        // compare with previous + weekly report + rest advice
+        if(runs.size()>=2){
+            Db.Session last=runs.get(0), prev=runs.get(1);
+            gap(c,10);
+            double diffM=last.distanceM-prev.distanceM;
+            c.addView(tv(t("শেষ Run আগেরটার চেয়ে ","Last run vs previous: ")
+                    +(diffM>=0?"+":"−")+Prefs.formatDistanceM(this,Math.abs(diffM))
+                    +" • Pace "+fmtPace(last.distanceM,last.durationSec)
+                    +" ("+t("আগে ","was ")+fmtPace(prev.distanceM,prev.durationSec)+")",
+                    12.5f,false,MUTED));
+        }
+        gap(c,8);
+        c.addView(tv(t("সাপ্তাহিক Report: গত ৭ দিনে ","Weekly report: last 7 days ")
+                +Prefs.formatDistanceM(this,weekM)+t(", গড়ে দিনে ",", avg ")
+                +Prefs.formatDistanceM(this,weekM/7)+t("।","/day."),12.5f,false,MUTED));
+        gap(c,8);
+        String advice=weekM>40000?t("এই সপ্তাহে অনেক দৌড় হয়েছে — ১-২ দিন বিশ্রাম নিন, শরীর সেরে উঠবে।",
+                        "Heavy week — take 1-2 rest days to recover.")
+                :weekM>15000?t("ভালো চলছে। মাঝে একদিন হালকা হাঁটা বা বিশ্রাম রাখুন।",
+                        "Good load. Keep one light/rest day in between.")
+                :t("আস্তে আস্তে বাড়ান — প্রতি সপ্তাহে আগের চেয়ে সামান্য বেশি দৌড়ান।",
+                        "Build up slowly — a little more each week.");
+        c.addView(tv("🛌 "+t("বিশ্রামের পরামর্শ: ","Rest advice: ")+advice,12.5f,false,MUTED));
+
+        // personal bests + best pace + 5k prediction
+        LinearLayout pb=card(root);
+        pb.addView(tv(t("🏅 Personal Best","🏅 Personal Bests"),16,true,TEXT));
+        gap(pb,6);
+        double bestPaceSec=Double.MAX_VALUE;
+        Db.Session bestSession=null;
+        for(Db.Session ss:runs){
+            if(ss.distanceM>=500){
+                double pace=ss.durationSec/(ss.distanceM/1000.0);
+                if(pace<bestPaceSec){ bestPaceSec=pace; bestSession=ss; }
+            }
+        }
+        for(int km:new int[]{1,2,5}){
+            long bestTime=Long.MAX_VALUE;
+            for(Db.Session ss:runs){
+                if(ss.distanceM>=km*1000.0){
+                    long est=Math.round(ss.durationSec*(km*1000.0/ss.distanceM));
+                    if(est<bestTime) bestTime=est;
+                }
+            }
+            LinearLayout line=row();
+            LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(7);
+            line.setLayoutParams(p);
+            line.addView(tv(km+" km",13.5f,false,MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+            line.addView(tv(bestTime==Long.MAX_VALUE?t("এখনো হয়নি","Not yet"):fmtDuration(bestTime),
+                    14.5f,true,TEXT));
+            pb.addView(line);
+        }
+        gap(pb,8);
+        pb.addView(tv(t("সেরা Pace: ","Best pace: ")
+                +(bestSession==null?t("এখনো হয়নি","Not yet")
+                        :fmtDuration(Math.round(bestPaceSec))+" /km"),13.5f,true,ACCENT2));
+        if(bestSession!=null){
+            double t1=bestSession.durationSec, d1=bestSession.distanceM;
+            double pred5k=t1*Math.pow(5000.0/d1,1.06);
+            gap(pb,5);
+            pb.addView(tv(t("5 km দৌড়ের আনুমানিক সময়: ","Predicted 5 km time: ")
+                    +fmtDuration(Math.round(pred5k)),13,false,MUTED));
+        }
+        // run badges
+        gap(pb,10);
+        pb.addView(tv(t("Run Badge","Run Badges"),15,true,TEXT));
+        String[][] runBadges={
+            {"🏃",t("প্রথম Run","First Run"),runs.size()>=1?"✓":"○"},
+            {"🔟",t("১০টি Run","10 Runs"),runs.size()>=10?"✓":"○ "+runs.size()+"/10"},
+            {"5️⃣",t("একবারে ৫ km","5 km in one run"),
+                runs.stream().anyMatch(x->x.distanceM>=5000)?"✓":"○"},
+            {"🔥",t("৭ দিনের Run Streak","7-day run streak"),streak>=7?"✓":"○ "+streak+"/7"},
+            {"💯",t("মোট ১০০ km","100 km total"),totalM>=100000?"✓":"○"},
+        };
+        for(String[] b:runBadges){
+            LinearLayout line=row();
+            LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(7);
+            line.setLayoutParams(p);
+            line.addView(tv(b[0]+" "+b[1],13.5f,false,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
+            line.addView(tv(b[2],13.5f,true,ACCENT2));
+            pb.addView(line);
+        }
+        // export
+        LinearLayout ex=card(root);
+        ex.addView(tv(t("Run Export","Export Runs"),16,true,TEXT));
+        gap(ex,9);
+        Button csv=btn(t("📄 CSV ফাইলে Export করুন","📄 Export as CSV"),false);
+        csv.setOnClickListener(v->exportRuns(false));
+        ex.addView(csv,lpW());
+        gap(ex,8);
+        Button gpx=btn(t("🗺️ GPX ফাইলে Export করুন (GPS Routeসহ)","🗺️ Export as GPX (with GPS route)"),false);
+        gpx.setOnClickListener(v->exportRuns(true));
+        ex.addView(gpx,lpW());
+    }
+    void exportRuns(boolean gpx){
+        pendingExportGpx=gpx;
+        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(gpx?"application/gpx+xml":"text/csv");
+        i.putExtra(Intent.EXTRA_TITLE,gpx?"my-runs.gpx":"my-runs.csv");
+        startActivityForResult(i,44);
+    }
+    boolean pendingExportGpx=false;
+    String buildRunsExport(boolean gpx){
+        List<Db.Session> all=new ArrayList<>();
+        all.addAll(Db.get(this).sessions("run"));
+        all.addAll(Db.get(this).sessions("walk"));
+        if(gpx){
+            StringBuilder sb=new StringBuilder();
+            sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"My Step Counter\">\n");
+            for(Db.Session ss:all){
+                if(ss.route==null||ss.route.isEmpty()) continue;
+                sb.append("<trk><name>").append(ss.kind).append(" ")
+                  .append(new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(new Date(ss.ts)))
+                  .append("</name><trkseg>\n");
+                for(String point:ss.route.split(";")){
+                    String[] parts=point.split(",");
+                    if(parts.length<3) continue;
+                    sb.append("<trkpt lat=\"").append(parts[0]).append("\" lon=\"").append(parts[1])
+                      .append("\"><time>")
+                      .append(new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'",Locale.US)
+                              .format(new Date(Long.parseLong(parts[2]))))
+                      .append("</time></trkpt>\n");
+                }
+                sb.append("</trkseg></trk>\n");
+            }
+            sb.append("</gpx>");
+            return sb.toString();
+        }
+        StringBuilder sb=new StringBuilder("kind,date,duration_sec,steps,distance_m,gps_distance_m,effort,notes\n");
+        for(Db.Session ss:all){
+            sb.append(ss.kind).append(",")
+              .append(new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(new Date(ss.ts)))
+              .append(",").append(ss.durationSec).append(",").append(ss.steps).append(",")
+              .append(Math.round(ss.distanceM)).append(",").append(Math.round(ss.gpsDistanceM))
+              .append(",").append(ss.effort).append(",\"")
+              .append(ss.notes==null?"":ss.notes.replace("\"","'")).append("\"\n");
+        }
+        return sb.toString();
+    }
+
+    // ---------- GUIDES ----------
+    void screenGuides(LinearLayout root){
+        LinearLayout c=card(root);
+        c.addView(tv(t("🧘 দৌড়ের আগে-পরে Stretching","🧘 Stretching Before/After Runs"),16,true,TEXT));
+        String[][] stretches={
+            {t("পায়ের পিছনের মাংস (Calf)","Calf stretch"),t("দেয়ালে হাত রেখে এক পা পিছনে, ৩০ সেকেন্ড।","Hands on wall, one leg back, 30 seconds.")},
+            {t("উরুর সামনে (Quadriceps)","Quadriceps"),t("দাঁড়িয়ে পা পিছনে ধরে ৩০ সেকেন্ড।","Stand, hold foot behind you, 30 seconds.")},
+            {t("উরুর পিছনে (Hamstring)","Hamstring"),t("পা সামনে রেখে আস্তে ঝুঁকুন, ৩০ সেকেন্ড।","Leg forward, bend gently, 30 seconds.")},
+            {t("কোমর (Hip)","Hip stretch"),t("এক হাঁটু বুকের দিকে টানুন, ৩০ সেকেন্ড।","Pull one knee to chest, 30 seconds.")},
+            {t("কাঁধ ও ঘাড়","Shoulders & neck"),t("কাঁধ ঘোরান, ঘাড় দুই দিকে আস্তে কাত করুন।","Roll shoulders, tilt neck gently both ways.")},
+        };
+        for(String[] st:stretches){
+            gap(c,9);
+            c.addView(tv("• "+st[0],14,true,TEXT));
+            c.addView(tv(st[1],12.5f,false,MUTED));
+        }
+        LinearLayout b=card(root);
+        b.addView(tv(t("🌬️ শ্বাসের ব্যায়াম (Breathing)","🌬️ Breathing Exercise"),16,true,TEXT));
+        gap(b,6);
+        b.addView(tv(t("৪ সেকেন্ড শ্বাস নিন, ৪ সেকেন্ড ধরে রাখুন, ৪ সেকেন্ড ছাড়ুন। Start চাপলে নির্দেশনা আসবে।",
+                "Breathe in 4s, hold 4s, out 4s. Tap Start for guidance."),12.5f,false,MUTED));
+        gap(b,10);
+        TextView phaseView=tv("",20,true,ACCENT2);
+        phaseView.setGravity(Gravity.CENTER);
+        b.addView(phaseView);
+        Button startB=btn(t("▶️ Breathing শুরু করুন","▶️ Start Breathing"),true);
+        startB.setOnClickListener(v->breathingCycle(phaseView,0));
+        b.addView(startB,lpW());
+        LinearLayout plan=card(root);
+        plan.addView(tv(t("🌱 Beginner Training Plan (৮ সপ্তাহ)","🌱 Beginner Training Plan (8 weeks)"),16,true,TEXT));
+        gap(plan,6);
+        plan.addView(tv(t("সপ্তাহে ৩ দিন, মাঝে বিশ্রাম। কষ্ট হলে আগের সপ্তাহে ফিরে যান।",
+                "3 days a week with rest between. Repeat a week if it feels hard."),12.5f,false,MUTED));
+        String[][] weeks={
+            {"1",t("১ মিনিট দৌড় + ২ মিনিট হাঁটা × ৬","1 min run + 2 min walk × 6")},
+            {"2",t("২ মিনিট দৌড় + ২ মিনিট হাঁটা × ৫","2 min run + 2 min walk × 5")},
+            {"3",t("৩ মিনিট দৌড় + ২ মিনিট হাঁটা × ৪","3 min run + 2 min walk × 4")},
+            {"4",t("৫ মিনিট দৌড় + ২ মিনিট হাঁটা × ৩","5 min run + 2 min walk × 3")},
+            {"5",t("৮ মিনিট দৌড় + ২ মিনিট হাঁটা × ২","8 min run + 2 min walk × 2")},
+            {"6",t("১২ মিনিট টানা দৌড়","12 min continuous run")},
+            {"7",t("১৮ মিনিট টানা দৌড়","18 min continuous run")},
+            {"8",t("২৫ মিনিট টানা দৌড় 🎉","25 min continuous run 🎉")},
+        };
+        for(String[] w:weeks){
+            LinearLayout line=row();
+            LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(8);
+            line.setLayoutParams(p);
+            line.addView(tv(t("সপ্তাহ ","Week ")+bnNum(w[0]),13.5f,true,ACCENT2),
+                    new LinearLayout.LayoutParams(dp(90),-2));
+            line.addView(tv(w[1],13,false,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
+            plan.addView(line);
+        }
+        gap(plan,10);
+        Button intervalBtn=btn(t("⏱️ Interval Training বসান","⏱️ Set up Interval Training"),false);
+        intervalBtn.setOnClickListener(v->go("runsettings"));
+        plan.addView(intervalBtn,lpW());
+    }
+    void breathingCycle(TextView view,int step){
+        if(step>=12){ view.setText(t("✅ শেষ! ভালো লাগছে তো?","✅ Done! Feeling calm?")); return; }
+        String[] phases={t("🌬️ শ্বাস নিন…","🌬️ Breathe in…"),
+                t("✋ ধরে রাখুন…","✋ Hold…"),t("😮‍💨 ছাড়ুন…","😮‍💨 Breathe out…")};
+        view.setText(phases[step%3]);
+        beep(120);
+        handler.postDelayed(()->breathingCycle(view,step+1),4000);
+    }
+
+    // ---------- SESSION ACTIONS / SHARE / MAP ----------
+    void sessionActions(Db.Session ss,String kind){
+        List<String> items=new ArrayList<>();
+        items.add(t("🖼️ Result Card Share করুন","🖼️ Share result card"));
+        if(ss.route!=null&&!ss.route.isEmpty()) items.add(t("🗺️ GPS Route Map দেখুন","🗺️ View GPS route map"));
+        items.add(t("📝 Note লিখুন","📝 Add/edit note"));
+        items.add(t("😤 Effort Rating দিন","😤 Set effort rating"));
+        items.add(t("📷 ছবি যোগ করুন","📷 Attach photo"));
+        items.add(t("✏️ ঠিক করুন (সময়/দূরত্ব)","✏️ Fix time/distance"));
+        items.add(t("🗑️ মুছে ফেলুন","🗑️ Delete"));
+        new AlertDialog.Builder(this)
+            .setTitle(new SimpleDateFormat("d MMM yyyy, h:mm a",Locale.ENGLISH).format(new Date(ss.ts))
+                    +" • "+Prefs.formatDistanceM(this,ss.distanceM))
+            .setItems(items.toArray(new String[0]),(d,w)->{
+                String chosen=items.get(w);
+                if(chosen.contains("Share")) shareResultCard(ss);
+                else if(chosen.contains("Map")) go("routemap",String.valueOf(ss.id)+":"+kind);
+                else if(chosen.contains("Note"))
+                    inputDialog(t("Note","Note"),ss.notes==null?"":ss.notes,false,note->{
+                        Db.get(this).updateSession(ss.id,note,0,null,null,0); render();
+                    });
+                else if(chosen.contains("Effort")){
+                    String[] efforts={"1 😌","2","3","4","5 🙂","6","7","8 😤","9","10 🥵"};
+                    new AlertDialog.Builder(this)
+                        .setTitle(t("কতটা কষ্ট হলো?","How hard was it?"))
+                        .setItems(efforts,(d2,w2)->{
+                            Db.get(this).updateSession(ss.id,null,w2+1,null,null,0); render();
+                        }).show();
+                }
+                else if(chosen.contains("ছবি")||chosen.contains("photo")){
+                    pendingPhotoSessionId=ss.id;
+                    Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("image/*");
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            |Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    startActivityForResult(i,45);
+                }
+                else if(chosen.contains("ঠিক")||chosen.contains("Fix")){
+                    inputDialog(t("সময় (মিনিট)","Duration (minutes)"),
+                            String.valueOf(ss.durationSec/60),true,min->{
+                        inputDialog(t("দূরত্ব (মিটার)","Distance (meters)"),
+                                String.valueOf(Math.round(ss.distanceM)),true,meters->{
+                            try{
+                                Db.get(this).fixSession(ss.id,
+                                        Integer.parseInt(min)*60,Double.parseDouble(meters));
+                                render();
+                            }catch(Exception ignored){}
+                        });
+                    });
+                }
+                else if(chosen.contains("মুছে")||chosen.contains("Delete")){
+                    new AlertDialog.Builder(this)
+                        .setTitle(t("মুছে ফেলবেন?","Delete this?"))
+                        .setMessage(t("এই Run-এর তথ্য আর ফিরে পাওয়া যাবে না।","This cannot be undone."))
+                        .setPositiveButton(t("মুছে ফেলুন","Delete"),(d2,w2)->{
+                            Db.get(this).deleteSession(ss.id); render();
+                        })
+                        .setNegativeButton(t("না","Cancel"),null)
+                        .show();
+                }
+            })
+            .show();
+    }
+    long pendingPhotoSessionId=0;
+    void shareResultCard(Db.Session ss){
+        try{
+            int W=1080,H=1080;
+            android.graphics.Bitmap bmp=android.graphics.Bitmap.createBitmap(W,H,
+                    android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas=new android.graphics.Canvas(bmp);
+            canvas.drawColor(Color.parseColor("#03130B"));
+            android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(Color.parseColor("#062015"));
+            canvas.drawRoundRect(60,60,W-60,H-60,48,48,paint);
+            paint.setColor(Color.parseColor("#22C55E"));
+            paint.setTextSize(54); paint.setFakeBoldText(true);
+            canvas.drawText("👣 My Step Counter",110,180,paint);
+            paint.setColor(Color.WHITE); paint.setTextSize(110);
+            canvas.drawText(Prefs.formatDistanceM(this,ss.distanceM),110,360,paint);
+            paint.setTextSize(52); paint.setFakeBoldText(false);
+            paint.setColor(Color.parseColor("#B7D8C2"));
+            canvas.drawText("⏱️ "+fmtDuration(ss.durationSec)+"   Pace "+fmtPace(ss.distanceM,ss.durationSec),110,480,paint);
+            canvas.drawText("👣 "+ss.steps+" Steps   🔥 "+Math.round(Prefs.calories(this,ss.steps))+" kcal",110,570,paint);
+            canvas.drawText(new SimpleDateFormat("d MMM yyyy",Locale.ENGLISH).format(new Date(ss.ts)),110,660,paint);
+            paint.setColor(Color.parseColor("#4ADE80")); paint.setTextSize(44);
+            canvas.drawText("হাঁটো প্রতিদিন, সুস্থ থাকো",110,800,paint);
+            android.content.ContentValues values=new android.content.ContentValues();
+            values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+                    "run-"+ss.ts+".png");
+            values.put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/png");
+            android.net.Uri uri=getContentResolver().insert(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(uri)){
+                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+            }
+            Intent share=new Intent(Intent.ACTION_SEND);
+            share.setType("image/png");
+            share.putExtra(Intent.EXTRA_STREAM,uri);
+            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(share,t("Result Share করুন","Share result")));
+        }catch(Exception e){
+            Toast.makeText(this,t("Share করা গেল না: ","Share failed: ")+e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+    void screenRouteMap(LinearLayout root,String param){
+        String[] parts=param.split(":");
+        long id=Long.parseLong(parts[0]); String kind=parts[1];
+        Db.Session found=null;
+        for(Db.Session ss:Db.get(this).sessions(kind)) if(ss.id==id) found=ss;
+        LinearLayout c=card(root);
+        if(found==null||found.route==null||found.route.isEmpty()){
+            c.addView(tv(t("এই Run-এ GPS Route নেই।","No GPS route for this run."),13,false,MUTED));
+            return;
+        }
+        c.addView(tv(t("🗺️ GPS Route","🗺️ GPS Route"),16,true,TEXT));
+        gap(c,4);
+        c.addView(tv(t("GPS Distance: ","GPS distance: ")
+                +Prefs.formatDistanceM(this,found.gpsDistanceM)
+                +t(" • Map-এর ছবি OpenStreetMap থেকে আসে, প্রথমবার internet লাগে।",
+                    " • Map tiles from OpenStreetMap, internet needed first time."),12,false,MUTED));
+        gap(c,10);
+        android.webkit.WebView web=new android.webkit.WebView(this);
+        web.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(420)));
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_DEFAULT);
+        StringBuilder points=new StringBuilder();
+        for(String point:found.route.split(";")){
+            String[] pp=point.split(",");
+            if(pp.length>=2) points.append("[").append(pp[0]).append(",").append(pp[1]).append("],");
+        }
+        String html="<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            +"<style>body{margin:0;background:#062015}#map{position:relative;width:100%;height:100vh;overflow:hidden}"
+            +".tile{position:absolute;width:256px;height:256px}svg{position:absolute;left:0;top:0}</style></head>"
+            +"<body><div id='map'></div><script>"
+            +"var pts=["+points+"];var z=16;"
+            +"function tx(lon){return (lon+180)/360*Math.pow(2,z);}"
+            +"function ty(lat){var r=lat*Math.PI/180;return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*Math.pow(2,z);}"
+            +"var cx=0,cy=0;pts.forEach(function(p){cx+=tx(p[1]);cy+=ty(p[0]);});cx/=pts.length;cy/=pts.length;"
+            +"var map=document.getElementById('map');var W=map.clientWidth,H=map.clientHeight;"
+            +"var ox=W/2-cx*256,oy=H/2-cy*256;"
+            +"for(var x=Math.floor(cx)-2;x<=Math.floor(cx)+2;x++)for(var y=Math.floor(cy)-2;y<=Math.floor(cy)+2;y++){"
+            +"var img=document.createElement('img');img.className='tile';"
+            +"img.src='https://tile.openstreetmap.org/'+z+'/'+x+'/'+y+'.png';"
+            +"img.style.left=(ox+x*256)+'px';img.style.top=(oy+y*256)+'px';map.appendChild(img);}"
+            +"var svg=document.createElementNS('http://www.w3.org/2000/svg','svg');"
+            +"svg.setAttribute('width',W);svg.setAttribute('height',H);"
+            +"var line=document.createElementNS('http://www.w3.org/2000/svg','polyline');"
+            +"line.setAttribute('points',pts.map(function(p){return (ox+tx(p[1])*256)+','+(oy+ty(p[0])*256);}).join(' '));"
+            +"line.setAttribute('fill','none');line.setAttribute('stroke','#22C55E');line.setAttribute('stroke-width','5');"
+            +"svg.appendChild(line);map.appendChild(svg);"
+            +"</script></body></html>";
+        web.loadDataWithBaseURL("https://tile.openstreetmap.org/",html,"text/html","UTF-8",null);
+        c.addView(web);
+        gap(c,8);
+        Button gpx=btn(t("🗺️ GPX Export করুন","🗺️ Export GPX"),false);
+        gpx.setOnClickListener(v->exportRuns(true));
+        c.addView(gpx,lpW());
     }
 
 }

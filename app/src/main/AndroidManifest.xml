@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+    <!-- Location is requested ONLY if the user turns GPS route / weather on. Off by default. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
 
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false"/>
     <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false"/>
@@ -65,7 +69,7 @@
 
         <service android:name=".StepService"
             android:exported="false"
-            android:foregroundServiceType="health"/>
+            android:foregroundServiceType="health|location"/>
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
@@ -75,6 +79,7 @@
         </receiver>
 
         <receiver android:name=".Reminders" android:exported="false"/>
+        <receiver android:name=".RunActionReceiver" android:exported="false"/>
 
         <receiver android:name=".StepWidget" android:exported="true">
             <intent-filter>
