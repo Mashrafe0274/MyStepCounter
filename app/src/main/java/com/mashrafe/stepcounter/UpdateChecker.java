@@ -455,13 +455,18 @@ public class UpdateChecker {
                 String tag=o.optString("tag_name","");
                 String url=o.optString("html_url","");
                 String body=o.optString("body","");
-                String apkUrl="";
+                String apkUrl=""; long apkSize=0; String apkDigest="";
                 JSONArray assets=o.optJSONArray("assets");
                 if(assets!=null){
                     for(int i=0;i<assets.length();i++){
                         JSONObject a=assets.getJSONObject(i);
                         if(a.optString("name","").toLowerCase().endsWith(".apk")){
                             apkUrl=a.optString("browser_download_url","");
+                            // Expected size + SHA-256 digest from GitHub, so a
+                            // corrupted/truncated download is detected exactly
+                            // instead of failing later as "invalid/corrupt".
+                            apkSize=a.optLong("size",0);
+                            apkDigest=a.optString("digest","");
                             break;
                         }
                     }
@@ -475,10 +480,13 @@ public class UpdateChecker {
                     ed.putString("pending_version",tag)
                       .putString("pending_changelog",body)
                       .putString("pending_apk_url",apkUrl)
+                      .putLong("pending_apk_size",apkSize)
+                      .putString("pending_apk_digest",apkDigest)
                       .putString("pending_release_url",url);
                 }else{
                     ed.remove("pending_version").remove("pending_changelog")
-                      .remove("pending_apk_url").remove("pending_release_url");
+                      .remove("pending_apk_url").remove("pending_release_url")
+                      .remove("pending_apk_size").remove("pending_apk_digest");
                 }
                 ed.apply();
                 // Manual checks report via their callback message and

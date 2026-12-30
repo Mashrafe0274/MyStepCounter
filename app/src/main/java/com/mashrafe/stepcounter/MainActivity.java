@@ -6347,127 +6347,180 @@ public class MainActivity extends Activity {
         new Thread(()->{
             // Per-token file: a cancelled thread can never clobber a retry.
             java.io.File out=new java.io.File(getCacheDir(),"update-"+token+".apk");
-            Exception failure=null;
-            // Up to 6 attempts, resuming with Range from bytes already on
-            // disk, so a dropped mobile connection continues instead of
-            // restarting (or freezing). Short read timeout = stall is
-            // detected in ~15 s and retried, never an endless freeze.
-            for(int attempt=1;attempt<=6;attempt++){
-                java.net.HttpURLConnection con=null;
-                try{
-                    long have=out.exists()?out.length():0;
-                    con=(java.net.HttpURLConnection)
-                            new java.net.URL(apkUrl).openConnection();
-                    if(!UpdateChecker.registerDownloadConnection(token,con)) return;
-                    con.setConnectTimeout(15000); con.setReadTimeout(15000);
-                    con.setUseCaches(false);
-                    con.setRequestProperty("User-Agent",
-                            "MyStepCounter/"+UpdateChecker.currentVersion(this));
-                    con.setRequestProperty("Accept-Encoding","identity");
-                    con.setInstanceFollowRedirects(true);
-                    if(have>0) con.setRequestProperty("Range","bytes="+have+"-");
-                    int code=con.getResponseCode();
-                    long total=-1; boolean append=false;
-                    if(code==206){ // partial: server honoured Range
-                        append=true;
-                        String cr=con.getHeaderField("Content-Range");
-                        if(cr!=null&&cr.contains("/")){
-                            try{ total=Long.parseLong(
-                                    cr.substring(cr.lastIndexOf('/')+1).trim()); }
-                            catch(Exception ignored){}
+            // Clean stale partials from earlier taps/versions.
+            try{
+                java.io.File[] olds=getCacheDir().listFiles(
+                        (d,n)->n.startsWith("update-")&&n.endsWith(".apk"));
+                if(olds!=null) for(java.io.File f:olds)
+                    if(!f.getName().equals(out.getName())) f.delete();
+            }catch(Exception ignored){}
+            long expectedSize=sp().getLong("pending_apk_size",0);
+            String expectedDigest=sp().getString("pending_apk_digest","");
+            if(expectedDigest==null) expectedDigest="";
+            if(expectedDigest.startsWith("sha256:"))
+                expectedDigest=expectedDigest.substring(7);
+            String verifyError=null;
+            // Two fresh passes: if the downloaded file turns out corrupt
+            // (bad size/hash/ZIP magic, or PackageManager cannot parse it),
+            // delete it and download once more from scratch — a resumed
+            // partial must never be the reason an update fails forever.
+            for(int pass=0;pass<2;pass++){
+                Exception failure=null;
+                // Up to 6 attempts, resuming with Range from bytes already
+                // on disk, so a dropped mobile connection continues instead
+                // of restarting. Short read timeout = stall detected ~15 s.
+                for(int attempt=1;attempt<=6;attempt++){
+                    java.net.HttpURLConnection con=null;
+                    try{
+                        long have=out.exists()?out.length():0;
+                        if(expectedSize>0&&have>expectedSize){
+                            out.delete(); have=0; // stale/oversized partial
                         }
-                        if(total<0&&con.getContentLengthLong()>0)
-                            total=have+con.getContentLengthLong();
-                    }else if(code==200){ // full body (Range ignored)
-                        have=0; total=con.getContentLengthLong();
-                    }else if(code==416){ // already have everything
-                        total=have;
-                    }else throw new Exception("HTTP "+code);
-                    if(code!=416){
-                        long done=have; int lastPct=-1;
-                        try(java.io.InputStream in=con.getInputStream();
-                            java.io.FileOutputStream fos=
-                                    new java.io.FileOutputStream(out,append)){
-                            byte[] buf=new byte[16384]; int n;
-                            while((n=in.read(buf))!=-1){
-                                if(n==0) continue;
-                                if(!UpdateChecker.isDownloadCurrent(token))
-                                    throw new Exception("cancelled");
-                                fos.write(buf,0,n); done+=n;
-                                int pct=total>0?(int)Math.min(100,done*100/total):-1;
-                                if(pct!=lastPct){
-                                    lastPct=pct;
-                                    final long d=done; final long tot=total;
-                                    final int p=pct; final int att=attempt;
-                                    handler.post(()->{
-                                        if(!UpdateChecker.isDownloadCurrent(token)) return;
-                                        String retry=att>1?t(" (আবার চেষ্টা "," (retry ")
-                                                +att+")":"";
-                                        if(tot>0){
-                                            bar.setProgress(p);
-                                            label.setText(t("Download হচ্ছে… ",
-                                                    "Downloading… ")+p+"%"+retry);
-                                        }else{
-                                            label.setText(t("Download হচ্ছে… ",
-                                                    "Downloading… ")+(d/1024)+" KB"+retry);
-                                        }
-                                    });
-                                }
+                        con=(java.net.HttpURLConnection)
+                                new java.net.URL(apkUrl).openConnection();
+                        if(!UpdateChecker.registerDownloadConnection(token,con)) return;
+                        con.setConnectTimeout(15000); con.setReadTimeout(15000);
+                        con.setUseCaches(false);
+                        con.setRequestProperty("User-Agent",
+                                "MyStepCounter/"+UpdateChecker.currentVersion(this));
+                        con.setRequestProperty("Accept-Encoding","identity");
+                        con.setInstanceFollowRedirects(true);
+                        if(have>0) con.setRequestProperty("Range","bytes="+have+"-");
+                        int code=con.getResponseCode();
+                        long total=-1; boolean append=false;
+                        if(code==206){ // partial: server honoured Range
+                            // Validate Content-Range START equals bytes we
+                            // already have. Appending a body that starts
+                            // anywhere else silently corrupts the APK —
+                            // that was a real failure mode (download showed
+                            // 100%, verify said "invalid/corrupt").
+                            String cr=con.getHeaderField("Content-Range");
+                            long start=-1;
+                            if(cr!=null){
+                                try{
+                                    String range=cr.trim();
+                                    int sp=range.indexOf(' ');
+                                    if(sp>=0) range=range.substring(sp+1);
+                                    int dash=range.indexOf('-');
+                                    int slash=range.lastIndexOf('/');
+                                    start=Long.parseLong(range.substring(0,dash).trim());
+                                    String tot=range.substring(slash+1).trim();
+                                    if(!tot.equals("*")) total=Long.parseLong(tot);
+                                }catch(Exception ignored){ start=-1; }
                             }
-                            fos.flush();
+                            if(start!=have){
+                                out.delete();
+                                throw new Exception("range mismatch start="
+                                        +start+" have="+have);
+                            }
+                            append=true;
+                            if(total<0&&con.getContentLengthLong()>0)
+                                total=have+con.getContentLengthLong();
+                        }else if(code==200){ // full body (Range ignored)
+                            have=0; total=con.getContentLengthLong();
+                        }else if(code==416){ // already have everything
+                            total=have;
+                        }else throw new Exception("HTTP "+code);
+                        if(code!=416){
+                            long done=have; int lastPct=-1;
+                            try(java.io.InputStream in=con.getInputStream();
+                                java.io.FileOutputStream fos=
+                                        new java.io.FileOutputStream(out,append)){
+                                byte[] buf=new byte[16384]; int n;
+                                while((n=in.read(buf))!=-1){
+                                    if(n==0) continue;
+                                    if(!UpdateChecker.isDownloadCurrent(token))
+                                        throw new Exception("cancelled");
+                                    fos.write(buf,0,n); done+=n;
+                                    int pct=total>0?(int)Math.min(100,done*100/total):-1;
+                                    if(pct!=lastPct){
+                                        lastPct=pct;
+                                        final long d=done; final long tot=total;
+                                        final int p=pct; final int att=attempt;
+                                        handler.post(()->{
+                                            if(!UpdateChecker.isDownloadCurrent(token)) return;
+                                            String retry=att>1?t(" (আবার চেষ্টা "," (retry ")
+                                                    +att+")":"";
+                                            if(tot>0){
+                                                bar.setProgress(p);
+                                                label.setText(t("Download হচ্ছে… ",
+                                                        "Downloading… ")+p+"%"+retry);
+                                            }else{
+                                                label.setText(t("Download হচ্ছে… ",
+                                                        "Downloading… ")+(d/1024)+" KB"+retry);
+                                            }
+                                        });
+                                    }
+                                }
+                                fos.flush();
+                                try{ fos.getFD().sync(); }catch(Exception ignored){}
+                            }
                         }
-                    }
-                    if(!UpdateChecker.isDownloadCurrent(token)) return;
-                    if(total>0&&out.length()!=total)
-                        throw new Exception("incomplete "+out.length()+"/"+total);
-                    if(out.length()==0) throw new Exception("empty file");
-                    failure=null;
-                    break; // downloaded completely
-                }catch(Exception e){
-                    failure=e;
-                    if(!UpdateChecker.isDownloadCurrent(token)) return; // cancelled
-                    if(attempt<6){
-                        final int att=attempt+1;
-                        handler.post(()->{
-                            if(!UpdateChecker.isDownloadCurrent(token)) return;
-                            label.setText(t("Connection বিচ্ছিন্ন — আবার চেষ্টা হচ্ছে (",
-                                    "Connection lost — retrying (")+att+")…");
-                        });
-                        try{ Thread.sleep(2000L*attempt); }
-                        catch(InterruptedException ie){ return; }
                         if(!UpdateChecker.isDownloadCurrent(token)) return;
+                        if(total>0&&out.length()!=total)
+                            throw new Exception("incomplete "+out.length()+"/"+total);
+                        if(out.length()==0) throw new Exception("empty file");
+                        failure=null;
+                        break; // downloaded completely
+                    }catch(Exception e){
+                        failure=e;
+                        if(!UpdateChecker.isDownloadCurrent(token)) return;
+                        if(attempt<6){
+                            final int att=attempt+1;
+                            handler.post(()->{
+                                if(!UpdateChecker.isDownloadCurrent(token)) return;
+                                label.setText(t("Connection বিচ্ছিন্ন — আবার চেষ্টা হচ্ছে (",
+                                        "Connection lost — retrying (")+att+")…");
+                            });
+                            try{ Thread.sleep(2000L*attempt); }
+                            catch(InterruptedException ie){ return; }
+                            if(!UpdateChecker.isDownloadCurrent(token)) return;
+                        }
+                    }finally{
+                        if(con!=null) con.disconnect();
                     }
-                }finally{
-                    if(con!=null) con.disconnect();
                 }
-            }
-            // IMPORTANT: finishDownload() must run on the UI thread AFTER
-            // the result UI is applied. Previously it ran in a finally{}
-            // on this background thread, invalidating the token before
-            // the posted UI runnable executed — the runnable then saw
-            // "not current" and silently did nothing, leaving the sheet
-            // frozen at the last % (e.g. 16%) with buttons disabled.
-            if(failure!=null){
+                if(failure!=null){
+                    // finishDownload on UI thread AFTER result UI (see v1.7
+                    // freeze fix): never invalidate token before runnable.
+                    handler.post(()->{
+                        if(!UpdateChecker.isDownloadCurrent(token)) return;
+                        UpdateChecker.finishDownload(this,token);
+                        label.setText(t("❌ Download হয়নি। Internet দেখে আবার Update চাপুন।",
+                                "❌ Download failed. Check internet and tap Update again."));
+                        update.setEnabled(true); later.setEnabled(true);
+                        cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
+                    });
+                    return;
+                }
+                // Verify on this background thread (hashing + parsing).
+                handler.post(()->{
+                    if(UpdateChecker.isDownloadCurrent(token))
+                        label.setText(t("যাচাই করা হচ্ছে…","Verifying…"));
+                });
+                verifyError=verifyDownloadedApk(out,expectedSize,expectedDigest);
+                if(verifyError==null) break; // good file
+                if(!isCorruptError(verifyError)||pass==1) break;
+                // Corrupt download: delete and fetch fresh once, no Range.
+                out.delete();
                 handler.post(()->{
                     if(!UpdateChecker.isDownloadCurrent(token)) return;
-                    UpdateChecker.finishDownload(this,token);
-                    label.setText(t("❌ Download হয়নি। Internet দেখে আবার Update চাপুন।",
-                            "❌ Download failed. Check internet and tap Update again."));
-                    update.setEnabled(true); later.setEnabled(true);
-                    cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
+                    bar.setProgress(0);
+                    label.setText(t("ফাইলটি নষ্ট এসেছে — নতুন করে download হচ্ছে…",
+                            "The file arrived corrupt — downloading fresh…"));
                 });
-                return;
+                if(!UpdateChecker.isDownloadCurrent(token)) return;
             }
+            final String error=verifyError;
             handler.post(()->{
                 if(!UpdateChecker.isDownloadCurrent(token)) return;
-                label.setText(t("যাচাই করা হচ্ছে…","Verifying…"));
-                String error=verifyApk(out);
                 if(error!=null){
                     UpdateChecker.finishDownload(this,token);
-                    label.setText("❌ "+error);
+                    out.delete(); // never keep a bad file for the next tap
+                    label.setText("❌ "+stripErrorKind(error));
                     update.setEnabled(true); later.setEnabled(true);
                     cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
-                    Toast.makeText(this,error,Toast.LENGTH_LONG).show();
+                    Toast.makeText(this,stripErrorKind(error),Toast.LENGTH_LONG).show();
                     return;
                 }
                 if(!UpdateChecker.beginInstall(this,token)) return;
@@ -6484,27 +6537,109 @@ public class MainActivity extends Activity {
             });
         }).start();
     }
-    /** Returns Bangla error reason, or null if the APK is safe to install. */
+    // Error kinds are prefixed so the caller knows whether a fresh
+    // re-download could help (corrupt) or not (wrong app/version/signature).
+    static boolean isCorruptError(String e){
+        return e!=null&&e.startsWith("CORRUPT:");
+    }
+    static String stripErrorKind(String e){
+        if(e==null) return null;
+        int i=e.indexOf(':');
+        return i>=0?e.substring(i+1):e;
+    }
+    /** Full check: size, SHA-256 (when GitHub gave one), ZIP magic, then
+     *  package identity / newer version / same signature. Returns a
+     *  kind-prefixed error, or null if safe to install. */
+    String verifyDownloadedApk(java.io.File file,long expectedSize,
+                               String expectedDigest){
+        try{
+            if(!file.exists()||file.length()==0)
+                return "CORRUPT:"+t("ফাইলটি খালি এসেছে। Install করা হবে না।",
+                        "The downloaded file is empty. Not installing.");
+            if(expectedSize>0&&file.length()!=expectedSize)
+                return "CORRUPT:"+t("ফাইলটি অসম্পূর্ণ এসেছে ("+file.length()
+                        +" / "+expectedSize+" byte)। Install করা হবে না।",
+                        "The file is incomplete ("+file.length()+" / "
+                        +expectedSize+" bytes). Not installing.");
+            // ZIP/APK magic "PK\x03\x04" — catches HTML error pages etc.
+            try(java.io.FileInputStream in=new java.io.FileInputStream(file)){
+                byte[] magic=new byte[4];
+                if(in.read(magic)!=4||magic[0]!='P'||magic[1]!='K'
+                        ||magic[2]!=3||magic[3]!=4)
+                    return "CORRUPT:"+t("Download করা ফাইলটি অ্যাপের ফাইল নয় (নষ্ট এসেছে)। Install করা হবে না।",
+                            "The downloaded file is not an app file (corrupt). Not installing.");
+            }
+            if(expectedDigest!=null&&!expectedDigest.isEmpty()){
+                java.security.MessageDigest md=
+                        java.security.MessageDigest.getInstance("SHA-256");
+                try(java.io.FileInputStream in=new java.io.FileInputStream(file)){
+                    byte[] buf=new byte[16384]; int n;
+                    while((n=in.read(buf))!=-1) md.update(buf,0,n);
+                }
+                StringBuilder hex=new StringBuilder();
+                for(byte b:md.digest()) hex.append(String.format("%02x",b));
+                if(!hex.toString().equalsIgnoreCase(expectedDigest))
+                    return "CORRUPT:"+t("ফাইলটি নষ্ট এসেছে (hash মেলেনি)। Install করা হবে না।",
+                            "The file is corrupt (hash mismatch). Not installing.");
+            }
+            // Let the system package parser read the cache file.
+            try{ file.setReadable(true,false); }catch(Exception ignored){}
+            String err=verifyApk(file);
+            if(err==null) return null;
+            return err; // already kind-prefixed by verifyApk
+        }catch(Exception e){
+            return "CORRUPT:"+t("ফাইল যাচাই করা যায়নি। Install করা হবে না।",
+                    "Could not verify the file. Not installing.");
+        }
+    }
+    /** Returns kind-prefixed Bangla/English error, or null if safe. */
     String verifyApk(java.io.File file){
         try{
             int sigFlag=Build.VERSION.SDK_INT>=28
                     ?android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
                     :android.content.pm.PackageManager.GET_SIGNATURES;
-            android.content.pm.PackageInfo archive=getPackageManager()
-                    .getPackageArchiveInfo(file.getAbsolutePath(),sigFlag);
+            android.content.pm.PackageInfo archive=null;
+            // Android 13+ typed flags first, then the legacy int overload,
+            // then a plain parse — a parser quirk with one flag set must
+            // not brand a good file "corrupt".
+            if(Build.VERSION.SDK_INT>=33){
+                try{
+                    archive=getPackageManager().getPackageArchiveInfo(
+                            file.getAbsolutePath(),
+                            android.content.pm.PackageManager.PackageInfoFlags
+                                    .of(sigFlag));
+                }catch(Exception ignored){}
+            }
+            if(archive==null){
+                try{
+                    archive=getPackageManager()
+                            .getPackageArchiveInfo(file.getAbsolutePath(),sigFlag);
+                }catch(Exception ignored){}
+            }
+            boolean parsedWithoutSig=false;
+            if(archive==null){
+                try{
+                    archive=getPackageManager()
+                            .getPackageArchiveInfo(file.getAbsolutePath(),0);
+                    parsedWithoutSig=archive!=null;
+                }catch(Exception ignored){}
+            }
             if(archive==null)
-                return t("ফাইলটি ঠিক নেই (নষ্ট বা অসম্পূর্ণ)। Install করা হবে না।",
+                return "CORRUPT:"+t("ফাইলটি ঠিক নেই (নষ্ট বা অসম্পূর্ণ)। Install করা হবে না।",
                         "The file is invalid/corrupt. Not installing.");
             if(!getPackageName().equals(archive.packageName))
-                return t("এটি অন্য অ্যাপের ফাইল। Install করা হবে না।",
+                return "OTHER:"+t("এটি অন্য অ্যাপের ফাইল। Install করা হবে না।",
                         "This file is for a different app. Not installing.");
             android.content.pm.PackageInfo installed=getPackageManager()
                     .getPackageInfo(getPackageName(),sigFlag);
             long newCode=Build.VERSION.SDK_INT>=28?archive.getLongVersionCode():archive.versionCode;
             long curCode=Build.VERSION.SDK_INT>=28?installed.getLongVersionCode():installed.versionCode;
             if(newCode<=curCode)
-                return t("এই version নতুন নয়। Install করা হবে না।",
+                return "OTHER:"+t("এই version নতুন নয়। Install করা হবে না।",
                         "This version is not newer. Not installing.");
+            if(parsedWithoutSig)
+                return "CORRUPT:"+t("ফাইলটির Signature পড়া যায়নি। Install করা হবে না।",
+                        "Could not read the file signature. Not installing.");
             java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
             java.util.Set<String> newSigs=new java.util.HashSet<>();
             java.util.Set<String> curSigs=new java.util.HashSet<>();
@@ -6528,11 +6663,11 @@ public class MainActivity extends Activity {
                                 md.digest(sig.toByteArray()),android.util.Base64.NO_WRAP));
             }
             if(newSigs.isEmpty()||!newSigs.equals(curSigs))
-                return t("ফাইলটির Signature মিলছে না — নিরাপদ নয়। Install করা হবে না।",
+                return "OTHER:"+t("ফাইলটির Signature মিলছে না — নিরাপদ নয়। Install করা হবে না।",
                         "Signature does not match — not safe. Not installing.");
             return null;
         }catch(Exception e){
-            return t("ফাইল যাচাই করা যায়নি। Install করা হবে না।",
+            return "CORRUPT:"+t("ফাইল যাচাই করা যায়নি। Install করা হবে না।",
                     "Could not verify the file. Not installing.");
         }
     }
