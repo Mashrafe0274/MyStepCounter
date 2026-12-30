@@ -6017,77 +6017,141 @@ public class MainActivity extends Activity {
         new Thread(()->{
             // Per-token file: a cancelled thread can never clobber a retry.
             java.io.File out=new java.io.File(getCacheDir(),"update-"+token+".apk");
-            try{
-                java.net.HttpURLConnection con=(java.net.HttpURLConnection)
-                        new java.net.URL(apkUrl).openConnection();
-                if(!UpdateChecker.registerDownloadConnection(token,con)) return;
-                con.setConnectTimeout(15000); con.setReadTimeout(30000);
-                con.setRequestProperty("User-Agent","MyStepCounter/"+UpdateChecker.currentVersion(this));
-                con.setInstanceFollowRedirects(true);
-                if(con.getResponseCode()!=200) throw new Exception("HTTP "+con.getResponseCode());
-                long total=con.getContentLengthLong();
-                long done=0;
-                try(java.io.InputStream in=con.getInputStream();
-                    java.io.FileOutputStream fos=new java.io.FileOutputStream(out)){
-                    byte[] buf=new byte[16384]; int n;
-                    while((n=in.read(buf))>0){
-                        if(!UpdateChecker.isDownloadCurrent(token))
-                            throw new Exception("cancelled");
-                        fos.write(buf,0,n); done+=n;
-                        final long d=done;
+            Exception failure=null;
+            // Up to 6 attempts, resuming with Range from bytes already on
+            // disk, so a dropped mobile connection continues instead of
+            // restarting (or freezing). Short read timeout = stall is
+            // detected in ~15 s and retried, never an endless freeze.
+            for(int attempt=1;attempt<=6;attempt++){
+                java.net.HttpURLConnection con=null;
+                try{
+                    long have=out.exists()?out.length():0;
+                    con=(java.net.HttpURLConnection)
+                            new java.net.URL(apkUrl).openConnection();
+                    if(!UpdateChecker.registerDownloadConnection(token,con)) return;
+                    con.setConnectTimeout(15000); con.setReadTimeout(15000);
+                    con.setUseCaches(false);
+                    con.setRequestProperty("User-Agent",
+                            "MyStepCounter/"+UpdateChecker.currentVersion(this));
+                    con.setRequestProperty("Accept-Encoding","identity");
+                    con.setInstanceFollowRedirects(true);
+                    if(have>0) con.setRequestProperty("Range","bytes="+have+"-");
+                    int code=con.getResponseCode();
+                    long total=-1; boolean append=false;
+                    if(code==206){ // partial: server honoured Range
+                        append=true;
+                        String cr=con.getHeaderField("Content-Range");
+                        if(cr!=null&&cr.contains("/")){
+                            try{ total=Long.parseLong(
+                                    cr.substring(cr.lastIndexOf('/')+1).trim()); }
+                            catch(Exception ignored){}
+                        }
+                        if(total<0&&con.getContentLengthLong()>0)
+                            total=have+con.getContentLengthLong();
+                    }else if(code==200){ // full body (Range ignored)
+                        have=0; total=con.getContentLengthLong();
+                    }else if(code==416){ // already have everything
+                        total=have;
+                    }else throw new Exception("HTTP "+code);
+                    if(code!=416){
+                        long done=have; int lastPct=-1;
+                        try(java.io.InputStream in=con.getInputStream();
+                            java.io.FileOutputStream fos=
+                                    new java.io.FileOutputStream(out,append)){
+                            byte[] buf=new byte[16384]; int n;
+                            while((n=in.read(buf))!=-1){
+                                if(n==0) continue;
+                                if(!UpdateChecker.isDownloadCurrent(token))
+                                    throw new Exception("cancelled");
+                                fos.write(buf,0,n); done+=n;
+                                int pct=total>0?(int)Math.min(100,done*100/total):-1;
+                                if(pct!=lastPct){
+                                    lastPct=pct;
+                                    final long d=done; final long tot=total;
+                                    final int p=pct; final int att=attempt;
+                                    handler.post(()->{
+                                        if(!UpdateChecker.isDownloadCurrent(token)) return;
+                                        String retry=att>1?t(" (আবার চেষ্টা "," (retry ")
+                                                +att+")":"";
+                                        if(tot>0){
+                                            bar.setProgress(p);
+                                            label.setText(t("Download হচ্ছে… ",
+                                                    "Downloading… ")+p+"%"+retry);
+                                        }else{
+                                            label.setText(t("Download হচ্ছে… ",
+                                                    "Downloading… ")+(d/1024)+" KB"+retry);
+                                        }
+                                    });
+                                }
+                            }
+                            fos.flush();
+                        }
+                    }
+                    if(!UpdateChecker.isDownloadCurrent(token)) return;
+                    if(total>0&&out.length()!=total)
+                        throw new Exception("incomplete "+out.length()+"/"+total);
+                    if(out.length()==0) throw new Exception("empty file");
+                    failure=null;
+                    break; // downloaded completely
+                }catch(Exception e){
+                    failure=e;
+                    if(!UpdateChecker.isDownloadCurrent(token)) return; // cancelled
+                    if(attempt<6){
+                        final int att=attempt+1;
                         handler.post(()->{
                             if(!UpdateChecker.isDownloadCurrent(token)) return;
-                            if(total>0){
-                                int pct=(int)(d*100/total);
-                                bar.setProgress(pct);
-                                label.setText(t("Download হচ্ছে… ","Downloading… ")+pct+"%");
-                            }else{
-                                label.setText(t("Download হচ্ছে… ","Downloading… ")
-                                        +(d/1024)+" KB");
-                            }
+                            label.setText(t("Connection বিচ্ছিন্ন — আবার চেষ্টা হচ্ছে (",
+                                    "Connection lost — retrying (")+att+")…");
                         });
+                        try{ Thread.sleep(2000L*attempt); }
+                        catch(InterruptedException ie){ return; }
+                        if(!UpdateChecker.isDownloadCurrent(token)) return;
                     }
+                }finally{
+                    if(con!=null) con.disconnect();
                 }
-                if(!UpdateChecker.isDownloadCurrent(token)) return;
+            }
+            // IMPORTANT: finishDownload() must run on the UI thread AFTER
+            // the result UI is applied. Previously it ran in a finally{}
+            // on this background thread, invalidating the token before
+            // the posted UI runnable executed — the runnable then saw
+            // "not current" and silently did nothing, leaving the sheet
+            // frozen at the last % (e.g. 16%) with buttons disabled.
+            if(failure!=null){
                 handler.post(()->{
                     if(!UpdateChecker.isDownloadCurrent(token)) return;
-                    label.setText(t("যাচাই করা হচ্ছে…","Verifying…"));
-                    String error=verifyApk(out);
-                    if(error!=null){
-                        UpdateChecker.finishDownload(this,token);
-                        label.setText("❌ "+error);
-                        update.setEnabled(true); later.setEnabled(true);
-                        cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
-                        Toast.makeText(this,error,Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    if(!UpdateChecker.beginInstall(this,token)) return;
-                    label.setText(t("✅ যাচাই ঠিক আছে। Install হচ্ছে…",
-                            "✅ Verified. Installing…"));
-                    cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
-                    later.setEnabled(true);
-                    if(!installApk(out)){
-                        UpdateChecker.resetAfterInstallResult(this,0);
-                        update.setEnabled(true);
-                        label.setText(t("Install শুরু করা যায়নি — আবার Update চাপুন।",
-                                "Install could not start — tap Update to retry."));
-                    }
-                });
-            }catch(Exception e){
-                handler.post(()->{
-                    if(!UpdateChecker.isDownloadCurrent(token)){
-                        // Cancelled/superseded: cancel handler already
-                        // reset the UI; never touch a retry's buttons.
-                        return;
-                    }
-                    label.setText(t("❌ Download হয়নি। Internet দেখে আবার চেষ্টা করুন।",
-                            "❌ Download failed. Check internet and retry."));
+                    UpdateChecker.finishDownload(this,token);
+                    label.setText(t("❌ Download হয়নি। Internet দেখে আবার Update চাপুন।",
+                            "❌ Download failed. Check internet and tap Update again."));
                     update.setEnabled(true); later.setEnabled(true);
                     cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
                 });
-            }finally{
-                UpdateChecker.finishDownload(this,token);
+                return;
             }
+            handler.post(()->{
+                if(!UpdateChecker.isDownloadCurrent(token)) return;
+                label.setText(t("যাচাই করা হচ্ছে…","Verifying…"));
+                String error=verifyApk(out);
+                if(error!=null){
+                    UpdateChecker.finishDownload(this,token);
+                    label.setText("❌ "+error);
+                    update.setEnabled(true); later.setEnabled(true);
+                    cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
+                    Toast.makeText(this,error,Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if(!UpdateChecker.beginInstall(this,token)) return;
+                label.setText(t("✅ যাচাই ঠিক আছে। Install হচ্ছে…",
+                        "✅ Verified. Installing…"));
+                cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
+                later.setEnabled(true);
+                if(!installApk(out)){
+                    UpdateChecker.resetAfterInstallResult(this,0);
+                    update.setEnabled(true);
+                    label.setText(t("Install শুরু করা যায়নি — আবার Update চাপুন।",
+                            "Install could not start — tap Update to retry."));
+                }
+            });
         }).start();
     }
     /** Returns Bangla error reason, or null if the APK is safe to install. */
