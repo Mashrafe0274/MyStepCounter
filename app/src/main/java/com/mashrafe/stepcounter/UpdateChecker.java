@@ -34,6 +34,12 @@ import java.net.URL;
  *   is marked and the next cycle tries again.
  * - Pending version + changelog + APK download URL are stored for the
  *   in-app bottom-sheet popup shown on app open.
+ * - Release body must NOT show a readable changelog on GitHub (user rule
+ *   2026-12-30). The body is only a title line plus an encoded block:
+ *   {@code # <!--MSC1:<base64 of the numbered Bangla changelog lines>-->}
+ *   The HTML comment is invisible on the rendered GitHub page and the
+ *   Base64 is unreadable; the app decodes it for the popup only.
+ *   See {@link #decodeChangelogBody(String)}.
  * - The current version always comes from the package manifest
  *   (PackageInfo versionName/versionCode) — the single source of truth.
  *   Never hard-code a version string here.
@@ -84,6 +90,43 @@ public class UpdateChecker {
     }
 
     public static boolean configured(){ return true; }
+
+    /**
+     * Decode the hidden changelog block from a GitHub release body.
+     * Expected body format (nothing readable on the GitHub page):
+     * <pre>
+     * # My Step Counter Version 1.5
+     *
+     * # &lt;!--MSC1:BASE64_OF_NUMBERED_CHANGELOG_LINES--&gt;
+     * </pre>
+     * Both lines start with '#': the second renders as an empty heading
+     * (invisible) on GitHub, and pre-1.5 parsers skip '#' lines, so an
+     * old installed version shows its generic line instead of garbage.
+     * The Base64 payload is the UTF-8 numbered changelog, one item per
+     * line (e.g. "1. ...\n2. ..."). A bare {@code MSC1:...} line without
+     * the HTML comment wrapper is also accepted. Whitespace/newlines
+     * inside the payload are ignored.
+     *
+     * @return the decoded changelog text, or null if there is no valid
+     *         encoded block (caller then falls back to plain lines).
+     */
+    public static String decodeChangelogBody(String body){
+        if(body==null||body.isEmpty()) return null;
+        java.util.regex.Matcher m=java.util.regex.Pattern
+                .compile("MSC1:([A-Za-z0-9+/=\\s]+?)(?:-->|$)",
+                        java.util.regex.Pattern.MULTILINE)
+                .matcher(body);
+        if(!m.find()) return null;
+        String b64=m.group(1).replaceAll("\\s+","");
+        if(b64.isEmpty()) return null;
+        try{
+            byte[] raw=java.util.Base64.getDecoder().decode(b64);
+            String text=new String(raw,"UTF-8").trim();
+            return text.isEmpty()?null:text;
+        }catch(Exception e){
+            return null; // corrupt block: caller shows the generic line
+        }
+    }
 
     public interface Callback{ void done(boolean ok,String latestTag,String url,String error); }
 

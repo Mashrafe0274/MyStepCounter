@@ -62,6 +62,16 @@ Signing: `debug.keystore` (প্রথম build-এ তৈরি হয়, pro
 
 Update check চালু আছে: repo [Mashrafe0274/MyStepCounter](https://github.com/Mashrafe0274/MyStepCounter)। GitHub-এ নতুন Release তৈরি করলেই (tag যেমন `v1.1`) অ্যাপ Update খুঁজে পাবে।
 
+Release body-তে পড়া যায় এমন changelog/history দেওয়া যাবে না — শুধু title line আর encoded block থাকবে; "What Is New In This Version" তালিকা শুধু অ্যাপের popup-এ decode হয়ে দেখাবে:
+
+```text
+# My Step Counter Version 1.5
+
+# <!--MSC1:BASE64_OF_NUMBERED_CHANGELOG_LINES-->
+```
+
+Base64 বানানো: `printf '1. ...\n2. ...\n' | base64 -w0` (UTF-8 numbered lines)।
+
 ## Tech
 
 Pure Java, কোনো third-party library নেই। minSdk 26 (Android 8.0+), targetSdk 34. Package: `com.mashrafe.stepcounter`, Version 1.0 (Build 1).

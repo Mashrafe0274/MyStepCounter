@@ -4773,12 +4773,29 @@ public class MainActivity extends Activity {
     }
     java.util.List<String> parseChangelog(String body){
         java.util.List<String> items=new ArrayList<>();
-        if(body!=null){
-            for(String raw:body.split("\n")){
+        // Preferred: hidden encoded block (<!--MSC1:base64-->) so the
+        // GitHub release page shows no readable version history; the
+        // decoded numbered list appears only in this popup.
+        String decoded=UpdateChecker.decodeChangelogBody(body);
+        if(decoded!=null){
+            for(String raw:decoded.split("\n")){
                 String line=raw.trim();
                 if(line.isEmpty()||line.startsWith("#")) continue;
                 line=line.replaceFirst("^[-*•]\\s*","")
-                         .replaceFirst("^\\d+[.)]\\s*","");
+                         .replaceFirst("^[\\d০-৯]+[.)]\\s*","");
+                line=line.replace("**","").trim();
+                if(!line.isEmpty()) items.add(line);
+                if(items.size()>=12) break;
+            }
+        }else if(body!=null){
+            // Legacy plain release body: take numbered/bulleted lines only,
+            // so a title line ("My Step Counter Version 1.5") or prose
+            // never becomes a changelog item.
+            for(String raw:body.split("\n")){
+                String line=raw.trim();
+                if(!line.matches("^([-*•]|\\d+[.)]|[০-৯]+[.)])\\s+.*")) continue;
+                line=line.replaceFirst("^[-*•]\\s*","")
+                         .replaceFirst("^[\\d০-৯]+[.)]\\s*","");
                 line=line.replace("**","").trim();
                 if(!line.isEmpty()) items.add(line);
                 if(items.size()>=12) break;
