@@ -841,6 +841,8 @@ public class MainActivity extends Activity {
             case "water": HealthFeatures.screenWater(this,content); break;
             case "sleep": HealthFeatures.screenSleep(this,content); break;
             case "food": HealthFeatures.screenFood(this,content); break;
+            case "foodlist": FoodList.screenFoodList(this,content); break;
+            case "fooddetail": FoodList.screenFoodDetail(this,content,param); break;
             case "routemap": screenRouteMap(content,param); break;
             case "setup": screenSetup(content); break;
             case "profile": screenProfile(content); break;
@@ -960,6 +962,8 @@ public class MainActivity extends Activity {
             case "water": return t("পানির হিসাব","Water Intake");
             case "sleep": return t("ঘুমের হিসাব","Sleep Log");
             case "food": return t("খাবারের ক্যালোরি","Food Calories");
+            case "foodlist": return t("খাবারের তালিকা","Food List");
+            case "fooddetail": return t("খাবারের বিবরণ","Food Details");
             case "routemap": return t("GPS Route","GPS Route");
             case "profile": return "Profile";
             case "editdetails": return t("তথ্য বদলান","Edit Details");
@@ -1001,6 +1005,8 @@ public class MainActivity extends Activity {
             case "water": return t("প্রতিদিন কত পানি খেলেন","How much water you drink");
             case "sleep": return t("কখন ঘুমালেন, কখন উঠলেন","Bedtime and wake time");
             case "food": return t("বাংলাদেশি খাবারের ক্যালোরি","Bangladeshi food calories");
+            case "foodlist": return t("সব খাবার, ক্যালোরি ও Scientific নাম","All foods, calories & scientific names");
+            case "fooddetail": return t("ক্যালোরি, প্রোটিন, ফ্যাট","Calories, protein, fat");
             default: return t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy");
         }
     }
@@ -2430,6 +2436,8 @@ public class MainActivity extends Activity {
              "sleep ঘুম bedtime wake ওঠা রাত","sleep",""},
             {"screen","🍽️",t("খাবারের ক্যালোরি","Food Calories"),t("ভাত, বিরিয়ানি, মাছ — সব খাবারের kcal","Rice, biryani, fish — kcal for foods"),
              "food খাবার ক্যালোরি calorie kcal ভাত বিরিয়ানি মাছ ডিম ফুচকা চা মিষ্টি rice biryani","food",""},
+            {"screen","🍽️",t("খাবারের তালিকা","Food List"),t("সব বাংলাদেশি খাবার, Scientific নামসহ","All Bangladeshi foods with scientific names"),
+             "food list খাবারের তালিকা scientific নাম আম mango mangifera ইলিশ hilsa শাক সবজি ফল মাছ মাংস স্ন্যাকস পানীয়","foodlist",""},
             {"screen","🏃","Running / Run Settings",t("Target, Interval, Voice, GPS","Targets, intervals, voice, GPS"),
              "running run দৌড় target interval voice gps route map weather আবহাওয়া pace splits metronome","running",""},
             {"screen","📊",t("Run-এর হিসাব","Run Stats"),t("Personal Best, Challenge, Export","Personal bests, challenge, export"),
@@ -3692,6 +3700,7 @@ public class MainActivity extends Activity {
             {"💧",t("পানির হিসাব","Water"),t("প্রতিদিন কত পানি খেলেন","Daily water intake"),"water","#0284C7"},
             {"😴",t("ঘুমের হিসাব","Sleep"),t("ঘুম ও ওঠার সময়","Bedtime & wake time"),"sleep","#6366F1"},
             {"🍽️",t("খাবারের ক্যালোরি","Food Calories"),t("বাংলাদেশি খাবারের হিসাব","Bangladeshi food log"),"food","#EA580C"},
+            {"🍽️",t("খাবারের তালিকা","Food List"),t("সব খাবার ও Scientific নাম","All foods & scientific names"),"foodlist","#16A34A"},
             {"🔐","Permissions",t("কী কী অনুমতি চালু আছে","Which permissions are on"),"permissions","#EC4899"},
             {"❓","Help",t("প্রশ্নের উত্তর এখানে","Answers to common questions"),"help","#06B6D4"},
             {"⚙️","Settings",t("ভাষা, থিম, Design","Language, theme, design"),"settings","#64748B"},

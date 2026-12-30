@@ -489,6 +489,10 @@ public class HealthFeatures {
         // search + add
         LinearLayout sc=a.card(root);
         sectionTitle(a,sc,a.t("➕ খাবার যোগ করুন","➕ Add Food"));
+        Button listBtn=a.btn(a.t("🍽️ সব খাবারের তালিকা দেখুন","🍽️ Browse All Foods"),false);
+        listBtn.setOnClickListener(v->a.go("foodlist"));
+        sc.addView(listBtn,a.lpW());
+        a.gap(sc,8);
         EditText search=new EditText(a);
         search.setHint(a.t("খাবারের নাম খুঁজুন… যেমন ভাত, বিরিয়ানি",
             "Search food… e.g. rice, biryani"));
@@ -565,6 +569,10 @@ public class HealthFeatures {
             String bn=storeName,en=storeName;
             for(String[] f:FOODS)
                 if(f[0].equals(storeName)||f[1].equals(storeName)){ bn=f[0]; en=f[1]; break; }
+            if(bn.equals(en)){
+                String[] fd=FoodData.byBn(storeName);
+                if(fd!=null){ bn=fd[1]; en=fd[2]; }
+            }
             db.addFoodAt(System.currentTimeMillis(),bn,en,serving,qtys[idx],kcalPer);
             Toast.makeText(a,a.t("✅ যোগ হয়েছে: ","✅ Added: ")+displayName,
                 Toast.LENGTH_SHORT).show();
