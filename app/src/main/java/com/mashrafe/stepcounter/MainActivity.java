@@ -3148,35 +3148,36 @@ public class MainActivity extends Activity {
 
     // ---------- MENU DRAWER ----------
     View drawerPanel(){
-        int width=(int)(getResources().getDisplayMetrics().widthPixels*0.84f);
+        int width=(int)(getResources().getDisplayMetrics().widthPixels*0.80f);
         LinearLayout outer=col();
         FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(width,-1,Gravity.START);
         outer.setLayoutParams(fp);
         outer.setBackgroundColor(BG);
 
-        // pinned drawer header
+        // pinned drawer header (compact: user found menu text/icons too big)
         LinearLayout header=col();
-        pad(header,16,16,16,10);
+        pad(header,12,12,12,8);
         LinearLayout head=row();
         head.addView(iconBtn("←",0,()->{ drawerOpen=false; render(); }));
-        gapH(head,10);
+        gapH(head,8);
         LinearLayout titles=col();
-        titles.addView(tv(t("সব মেনু","All Menu"),21,true,TEXT));
-        titles.addView(tv(t("যেখানে যেতে চান বেছে নিন","Pick where you want to go"),12,false,MUTED));
+        titles.addView(tv(t("সব মেনু","All Menu"),18,true,TEXT));
+        titles.addView(tv(t("যেখানে যেতে চান বেছে নিন","Pick where you want to go"),11,false,MUTED));
         titles.addView(tv("👣 "+fmtInt(Db.get(this).day(Db.today()).steps)+" Steps • 🔥 "
-                +Db.get(this).streak(Prefs.goal(this))+t(" দিনের Streak","-day Streak"),12,true,ACCENT2));
+                +Db.get(this).streak(Prefs.goal(this))+t(" দিনের Streak","-day Streak"),11,true,ACCENT2));
         head.addView(titles,new LinearLayout.LayoutParams(0,-2,1f));
-        View drawerAvatar=avatarView(50);
+        View drawerAvatar=avatarView(42);
         drawerAvatar.setOnClickListener(v->{ drawerOpen=false; go("profile"); });
         head.addView(drawerAvatar);
         header.addView(head);
-        gap(header,14);
+        gap(header,10);
         LinearLayout searchRow=row();
         EditText et=new EditText(this);
         et.setHint(t("খুঁজুন… যেমন Backup","Search… e.g. Backup"));
-        et.setTextColor(TEXT); et.setHintTextColor(MUTED); et.setTextSize(ts(15));
+        et.setTextColor(TEXT); et.setHintTextColor(MUTED); et.setTextSize(ts(13.5f));
         et.setBackground(roundBg(CARD,BORDER,999));
-        pad(et,14,9,14,9);
+        et.setMinimumHeight(dp(48));
+        pad(et,12,7,12,7);
         et.setSingleLine(true);
         et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         et.setOnEditorActionListener((v,actionId,ev)->{
@@ -3187,8 +3188,12 @@ public class MainActivity extends Activity {
             return false;
         });
         searchRow.addView(et,new LinearLayout.LayoutParams(0,-2,1f));
-        gapH(searchRow,8);
+        gapH(searchRow,6);
         Button goBtn=btn("🔍",true);
+        goBtn.setTextSize(ts(14));
+        goBtn.setMinimumHeight(dp(48));
+        goBtn.setMinimumWidth(dp(52));
+        pad(goBtn,10,7,10,7);
         goBtn.setOnClickListener(v->{
             searchQuery=et.getText().toString().trim();
             saveRecentSearch(searchQuery);
@@ -3206,7 +3211,7 @@ public class MainActivity extends Activity {
         // scrolling menu rows
         ScrollView sv=new ScrollView(this);
         LinearLayout panel=col();
-        pad(panel,16,12,16,20);
+        pad(panel,12,10,12,14);
         sv.addView(panel);
         outer.addView(sv,new LinearLayout.LayoutParams(-1,0,1f));
 
@@ -3225,19 +3230,30 @@ public class MainActivity extends Activity {
         };
         for(String[] it:items){
             LinearLayout line=row();
-            LinearLayout.LayoutParams lp2=lpW(); lp2.bottomMargin=dp(8);
+            LinearLayout.LayoutParams lp2=lpW(); lp2.bottomMargin=dp(6);
             line.setLayoutParams(lp2);
-            line.setBackground(roundBg(CARD,BORDER,16));
-            pad(line,12,10,12,10);
-            TextView ic=tv(it[0],20,false,TEXT);
+            line.setBackground(roundBg(CARD,BORDER,14));
+            line.setMinimumHeight(dp(52));
+            pad(line,10,7,10,7);
+            // Smaller circle, but glyph fills more of it so the icon
+            // stays crisp and recognisable; saturated fill + light ring
+            // keeps contrast in Dark/Mid/Light/System themes.
+            TextView ic=tv(it[0],19,false,TEXT);
             ic.setGravity(Gravity.CENTER);
-            ic.setLayoutParams(lp(dp(46),dp(46)));
-            ic.setBackground(roundBg(Color.parseColor(it[4]),0,999));
+            ic.setIncludeFontPadding(false);
+            ic.setLineSpacing(0,1f);
+            ic.setLayoutParams(lp(dp(38),dp(38)));
+            ic.setBackground(roundBg(Color.parseColor(it[4]),
+                    Color.argb(90,255,255,255),999));
             line.addView(ic);
-            gapH(line,12);
+            gapH(line,10);
             LinearLayout mid=col();
-            mid.addView(tv(it[1],16,true,TEXT));
-            mid.addView(tv(it[2],12.5f,false,MUTED));
+            TextView rowTitle=tv(it[1],14.5f,true,TEXT);
+            rowTitle.setLineSpacing(0,1.05f);
+            mid.addView(rowTitle);
+            TextView rowSub=tv(it[2],11.5f,false,MUTED);
+            rowSub.setLineSpacing(0,1.05f);
+            mid.addView(rowSub);
             line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
             final String dest=it[3];
             line.setOnClickListener(v->{
@@ -3248,8 +3264,8 @@ public class MainActivity extends Activity {
             });
             panel.addView(line);
         }
-        gap(panel,8);
-        TextView foot=tv("My Step Counter v"+UpdateChecker.currentVersion(this)+" • "+t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy"),11,false,MUTED);
+        gap(panel,6);
+        TextView foot=tv("My Step Counter v"+UpdateChecker.currentVersion(this)+" • "+t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy"),10.5f,false,MUTED);
         foot.setGravity(Gravity.CENTER);
         panel.addView(foot);
         return outer;
