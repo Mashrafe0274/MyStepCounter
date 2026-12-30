@@ -486,12 +486,12 @@ public class MainActivity extends Activity {
     }
     String screenSubtitle(){
         switch(screen){
-            case "settings": return t("Language, Appearance আর Update","Language, Appearance & Update");
-            case "developer": return t("অ্যাপটি কে বানিয়েছে","Who made this app");
+            case "settings": return t("ভাষা, থিম ও সব অপশন এক জায়গায়","Language, theme and all options");
+            case "developer": return t("কার তৈরি এই অ্যাপ","Who built this app");
             case "history": return t("আগের দিনের Step হিসাব","Your past steps");
             case "records": return t("সেরা দিন, Streak আর Badge","Best day, streak & badges");
             case "profile": return t("আপনার তথ্য","Your details");
-            case "privacy": return t("আপনার তথ্য কোথায় থাকে","Where your data stays");
+            case "privacy": return t("তথ্য থাকে শুধু আপনার ফোনে","Your data stays on your phone");
             case "daycount": return t("মোট সক্রিয় দিন ও Streak","Total active days & streak");
             case "reminders": return t("হাঁটা ও Goal-এর Reminder","Walk & goal reminders");
             case "permissions": return t("কোন অনুমতি কেন লাগে","Why each permission is needed");
@@ -1032,13 +1032,20 @@ public class MainActivity extends Activity {
         LinearLayout line=row();
         LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(4); p.bottomMargin=dp(4);
         line.setLayoutParams(p);
-        line.addView(tv(icon,17,false,TEXT));
+        TextView iconBox=tv(icon,15,false,TEXT);
+        iconBox.setGravity(Gravity.CENTER);
+        iconBox.setLayoutParams(lp(dp(34),dp(34)));
+        iconBox.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,10));
+        line.addView(iconBox);
         gapH(line,10);
         LinearLayout mid=col();
         mid.addView(tv(title,14,true,TEXT));
         if(subtitle!=null&&!subtitle.isEmpty()) mid.addView(tv(subtitle,11.5f,false,MUTED));
         line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
-        if(value!=null) line.addView(tv(value,12.5f,true,ACCENT2));
+        if(value!=null&&!value.isEmpty()){
+            TextView valuePill=pill(value);
+            line.addView(valuePill);
+        }
         line.addView(tv("  ›",17,false,MUTED));
         pad(line,2,7,2,7);
         if(onClick!=null) line.setOnClickListener(v->onClick.run());
@@ -1562,37 +1569,24 @@ public class MainActivity extends Activity {
     }
     void screenDeveloper(LinearLayout root){
         LinearLayout c=card(root);
-        c.setGravity(Gravity.CENTER_HORIZONTAL);
-        gap(c,8);
-        c.addView(avatarView(120));
-        gap(c,13);
-        TextView small=tv("DESIGNED & DEVELOPED BY",11,true,MUTED);
-        small.setGravity(Gravity.CENTER);
-        small.setLetterSpacing(0.18f);
-        c.addView(small);
-        gap(c,5);
-        TextView name=tv("Md. Mashrafe Fardoush",22,true,TEXT);
+        LinearLayout head=row();
+        head.addView(avatarView(84));
+        gapH(head,14);
+        LinearLayout names=col();
+        names.addView(tv(t("তৈরি করেছেন","Built by"),11,true,MUTED));
+        TextView name=tv("Md. Mashrafe Fardoush",19,true,TEXT);
         name.setTypeface(Typeface.SERIF,Typeface.BOLD);
-        name.setGravity(Gravity.CENTER);
-        c.addView(name);
-        gap(c,10);
-        View divider=new View(this);
-        divider.setLayoutParams(lp(dp(150),dp(3)));
-        divider.setBackground(roundBg(ACCENT,0,999));
-        c.addView(divider);
-        gap(c,12);
-        c.addView(pill("👣 My Step Counter – Version 1.0"));
-        gap(c,12);
-        TextView l1=tv(t("সুস্থতার জন্য তৈরি।","Made for good health."),13,false,MUTED);
-        l1.setGravity(Gravity.CENTER);
-        c.addView(l1);
-        TextView l2=tv(t("প্রতিদিনের অগ্রগতির জন্য নকশা করা।","Designed for everyday progress."),13,false,MUTED);
-        l2.setGravity(Gravity.CENTER);
-        c.addView(l2);
-        gap(c,8);
-
+        names.addView(name);
+        gap(names,5);
+        names.addView(pill("👣 My Step Counter • v1.0"));
+        head.addView(names,new LinearLayout.LayoutParams(0,-2,1f));
+        c.addView(head);
+        gap(c,11);
+        c.addView(tv(t("প্রতিদিনের হাঁটার সঙ্গী হিসেবে বানানো — যাতে সুস্থ থাকা সহজ হয়, ইনশাআল্লাহ।",
+                "Built as a daily walking companion, to make staying healthy easier, InshaAllah."),12.5f,false,MUTED));
         LinearLayout info=card(root);
-        String[][] rows={{"🔨 Build","1"},{"📱 Platform","Android"},{"📦 Package","com.mashrafe.stepcounter"}};
+        String[][] rows={{"📱 Platform","Android"},{"🔨 Build","1"},{"📦 Package","com.mashrafe.stepcounter"},
+                {"🌐 Language",t("বাংলা + English","Bangla + English")}};
         for(String[] r:rows){
             LinearLayout line=row();
             LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(6); p.bottomMargin=dp(6);
@@ -1601,15 +1595,18 @@ public class MainActivity extends Activity {
             line.addView(tv(r[1],13.5f,true,TEXT));
             info.addView(line);
         }
+        Button aboutBtn=btn(t("ℹ️ অ্যাপ সম্পর্কে জানুন","ℹ️ About this app"),false);
+        aboutBtn.setOnClickListener(v->go("about"));
+        root.addView(aboutBtn,lpW());
+        gap(root,12);
         TextView foot=tv("© 2026 My Step Counter",12,false,MUTED);
         foot.setGravity(Gravity.CENTER);
         root.addView(foot);
         gap(root,4);
-        TextView heart=tv(t("❤️ যত্ন আর নিষ্ঠা দিয়ে তৈরি","❤️ Made with care and dedication"),12,false,MUTED);
+        TextView heart=tv(t("❤️ যত্ন করে বানানো","❤️ Made with care"),12,false,MUTED);
         heart.setGravity(Gravity.CENTER);
         root.addView(heart);
     }
-
 
     // ---------- picker dialog (screenshot style) ----------
     interface PickCb{ void picked(int idx); }
@@ -1684,52 +1681,6 @@ public class MainActivity extends Activity {
         stLine.addView(tv("›",20,false,MUTED));
         st.addView(stLine);
         st.setOnClickListener(v->go("quick"));
-        // App Update card (like My Strength Builder)
-        LinearLayout u=card(root);
-        LinearLayout uh=row();
-        uh.addView(tv("🔄",17,false,TEXT));
-        gapH(uh,9);
-        LinearLayout um=col();
-        um.addView(tv("App Update",15,true,TEXT));
-        um.addView(tv(t("Internet শুধু Update চেক আর ডাউনলোডের জন্য। Step গোনা আর তথ্য সম্পূর্ণ offline।",
-                "Internet is only for checking and downloading updates. Counting and data stay fully offline."),11.5f,false,MUTED));
-        uh.addView(um,new LinearLayout.LayoutParams(0,-2,1f));
-        u.addView(uh);
-        gap(u,9);
-        long lastCheck=sp().getLong("update_last_check",0);
-        String latest=sp().getString("update_latest","");
-        String status;
-        if(!UpdateChecker.configured())
-            status=t("Update-এর ঠিকানা এখনো বসানো হয়নি (GitHub repo যোগ হলে চালু হবে)।",
-                    "Update source not set up yet (needs the GitHub repo).");
-        else if(lastCheck==0)
-            status=t("এখনো Update চেক করা হয়নি।","Not checked yet.");
-        else
-            status=t("শেষ চেক: ","Last checked: ")
-                +new SimpleDateFormat("d MMM, h:mm a",Locale.ENGLISH).format(new Date(lastCheck))
-                +(latest.isEmpty()?"":" • Latest: "+latest)
-                +(UpdateChecker.isNewer(latest)?t(" • নতুন Update আছে!"," • Update available!")
-                        :t(" • আপনি সর্বশেষ version-এ আছেন।"," • You are on the latest version."));
-        u.addView(tv(t("বর্তমান Version: ","Current version: ")+UpdateChecker.CURRENT_VERSION,12.5f,true,TEXT));
-        gap(u,3);
-        u.addView(tv(status,12,false,MUTED));
-        gap(u,10);
-        Button check=btn(t("🔄 Check For Updates","🔄 Check For Updates"),true);
-        check.setOnClickListener(v->doUpdateCheck());
-        u.addView(check,lpW());
-        gap(u,6);
-        toggleRow(u,"⏰",t("অ্যাপ খুললেই Update চেক","Auto-check on open"),
-            t("চালু থাকলে অ্যাপ খোলার সময় নিজে থেকে নতুন version খুঁজবে।",
-              "When on, the app looks for a new version when opened."),
-            sp().getBoolean("auto_update",true),()->{
-                sp().edit().putBoolean("auto_update",!sp().getBoolean("auto_update",true)).apply(); render();
-            });
-        settingRow(u,"✋","Stay",
-            sp().getBoolean("stay_current",false)
-                ?t("বর্তমান version-এই থাকবেন, Update-এর খবর দেখাবে না।","Staying on current version; update alerts off.")
-                :t("Update এলে কী করবেন, বেছে নিন।","Choose what happens when an update arrives."),
-            sp().getBoolean("stay_current",false)?"ON":"OFF",this::stayDialog);
-
         // General: Language + Appearance (pill values, picker dialogs)
         LinearLayout g=card(root);
         g.addView(tv(t("সাধারণ","General"),15,true,TEXT));
@@ -1751,7 +1702,7 @@ public class MainActivity extends Activity {
 
         // Design expandable
         LinearLayout ds=card(root);
-        settingRow(ds,"✨","Design",t("আরও অপশন দেখতে চাপ দাও","Tap to see more options"),
+        settingRow(ds,"✨","Design",t("রং, Font, Icon নিজের মতো সাজান","Colours, font and icon, your way"),
             expandDesign?"▾":"▸",()->{ expandDesign=!expandDesign; render(); });
         if(expandDesign){
             String bgd=sp().getString("bgdesign","classic");
@@ -1829,24 +1780,70 @@ public class MainActivity extends Activity {
         settingRow(da,"📂",t("Backup ফিরিয়ে আনুন","Import Backup"),
             t("আগের Backup ফাইল থেকে হিসাব ফেরত আনুন।","Restore history from a backup file."),"",this::importBackup);
 
+        // App Update card (like My Strength Builder)
+        LinearLayout u=card(root);
+        LinearLayout uh=row();
+        uh.addView(tv("🔄",17,false,TEXT));
+        gapH(uh,9);
+        LinearLayout um=col();
+        um.addView(tv("App Update",15,true,TEXT));
+        um.addView(tv(t("নতুন version এলে এখান থেকে জানা যাবে। Step গোনা সবসময় offline, internet শুধু এই চেকের জন্য।",
+                "Internet is only for checking and downloading updates. Counting and data stay fully offline."),11.5f,false,MUTED));
+        uh.addView(um,new LinearLayout.LayoutParams(0,-2,1f));
+        u.addView(uh);
+        gap(u,9);
+        long lastCheck=sp().getLong("update_last_check",0);
+        String latest=sp().getString("update_latest","");
+        String status;
+        if(!UpdateChecker.configured())
+            status=t("Update-এর ঠিকানা এখনো বসানো হয়নি (GitHub repo যোগ হলে চালু হবে)।",
+                    "Update source not set up yet (needs the GitHub repo).");
+        else if(lastCheck==0)
+            status=t("এখনো Update চেক করা হয়নি।","Not checked yet.");
+        else
+            status=t("শেষ চেক: ","Last checked: ")
+                +new SimpleDateFormat("d MMM, h:mm a",Locale.ENGLISH).format(new Date(lastCheck))
+                +(latest.isEmpty()?"":" • Latest: "+latest)
+                +(UpdateChecker.isNewer(latest)?t(" • নতুন Update আছে!"," • Update available!")
+                        :t(" • আপনি সর্বশেষ version-এ আছেন।"," • You are on the latest version."));
+        u.addView(tv(t("বর্তমান Version: ","Current version: ")+UpdateChecker.CURRENT_VERSION,12.5f,true,TEXT));
+        gap(u,3);
+        u.addView(tv(status,12,false,MUTED));
+        gap(u,10);
+        Button check=btn(t("🔄 নতুন Version আছে কিনা দেখুন","🔄 Check for a new version"),true);
+        check.setOnClickListener(v->doUpdateCheck());
+        u.addView(check,lpW());
+        gap(u,6);
+        toggleRow(u,"⏰",t("খুললেই নিজে থেকে খুঁজবে","Look automatically on open"),
+            t("চালু থাকলে অ্যাপ খোলার সময় নিজে থেকে নতুন version খুঁজবে।",
+              "When on, the app looks for a new version when opened."),
+            sp().getBoolean("auto_update",true),()->{
+                sp().edit().putBoolean("auto_update",!sp().getBoolean("auto_update",true)).apply(); render();
+            });
+        settingRow(u,"✋",t("এই Version-এই থাকুন","Stay on this version"),
+            sp().getBoolean("stay_current",false)
+                ?t("বর্তমান version-এই থাকবেন, Update-এর খবর দেখাবে না।","Staying on current version; update alerts off.")
+                :t("Update এলে কী করবেন, বেছে নিন।","Choose what happens when an update arrives."),
+            sp().getBoolean("stay_current",false)?"ON":"OFF",this::stayDialog);
+
         // Privacy / About expandables + rows (like My Strength Builder)
         LinearLayout pa=card(root);
-        settingRow(pa,"🔒","Privacy",t("তোমার তথ্য কোথায় থাকে","Where your data stays"),
+        settingRow(pa,"🔒","Privacy",t("তথ্য থাকে শুধু আপনার ফোনে","Data stays only on your phone"),
             expandPrivacy?"▾":"▸",()->{ expandPrivacy=!expandPrivacy; render(); });
         if(expandPrivacy){
             pa.addView(tv(t("আপনার Steps, History আর Profile শুধু এই ফোনেই থাকে। কোনো server-এ যায় না, account লাগে না, বিজ্ঞাপন বা tracking নেই। Internet শুধু Update চেকের জন্য।",
                     "Your steps, history and profile stay only on this phone. No server, no account, no ads, no tracking. Internet is only for update checks."),12.5f,false,MUTED));
             gap(pa,6);
         }
-        settingRow(pa,"ℹ️","About",t("এই অ্যাপ কী করে ও কোন সংস্করণ","What this app does and its version"),
+        settingRow(pa,"ℹ️","About",t("অ্যাপটা কী কাজে লাগে","What this app is for"),
             expandAbout?"▾":"▸",()->{ expandAbout=!expandAbout; render(); });
         if(expandAbout){
             pa.addView(tv(t("My Step Counter Version 1.0 — প্রতিদিনের Steps, Distance, Calories, Goal, Streak আর Records হিসাব করে, সম্পূর্ণ offline।",
                     "My Step Counter Version 1.0 — daily steps, distance, calories, goal, streak and records, fully offline."),12.5f,false,MUTED));
             gap(pa,6);
         }
-        settingRow(pa,"📄",t("পূর্ণ Privacy Policy পড়ো","Read full Privacy Policy"),"","",()->go("privacy"));
-        settingRow(pa,"👨‍💻","Developer Info",t("অ্যাপটি কে বানিয়েছে","Who made this app"),"",()->go("developer"));
+        settingRow(pa,"📄",t("Privacy Policy (পুরোটা পড়ুন)","Privacy Policy (read in full)"),"","",()->go("privacy"));
+        settingRow(pa,"👨‍💻","Developer Info",t("কার তৈরি এই অ্যাপ","Who built this app"),"",()->go("developer"));
     }
     void stayDialog(){
         boolean stay=sp().getBoolean("stay_current",false);
@@ -1978,21 +1975,19 @@ public class MainActivity extends Activity {
         head.addView(iconBtn("←",0,()->{ drawerOpen=false; render(); }));
         gapH(head,10);
         LinearLayout titles=col();
-        titles.addView(tv("Menu",19,true,TEXT));
-        titles.addView(tv(t("সবকিছু সহজে","Everything, easily"),12,false,MUTED));
-        titles.addView(tv("🔥 Streak: "+Db.get(this).streak(Prefs.goal(this))+t(" দিন"," days"),12,true,ACCENT2));
+        titles.addView(tv(t("সব মেনু","All Menu"),19,true,TEXT));
+        titles.addView(tv(t("যেখানে যেতে চান বেছে নিন","Pick where you want to go"),12,false,MUTED));
+        titles.addView(tv("👣 "+fmtInt(Db.get(this).day(Db.today()).steps)+" Steps • 🔥 "
+                +Db.get(this).streak(Prefs.goal(this))+t(" দিনের Streak","-day Streak"),12,true,ACCENT2));
         head.addView(titles,new LinearLayout.LayoutParams(0,-2,1f));
-        ImageView logo=new ImageView(this);
-        logo.setImageResource(R.drawable.ic_logo);
-        logo.setLayoutParams(lp(dp(54),dp(54)));
-        logo.setBackground(roundBg(CARD,ACCENT,999));
-        pad(logo,7,7,7,7);
-        head.addView(logo);
+        View drawerAvatar=avatarView(50);
+        drawerAvatar.setOnClickListener(v->{ drawerOpen=false; go("profile"); });
+        head.addView(drawerAvatar);
         header.addView(head);
         gap(header,14);
         LinearLayout searchRow=row();
         EditText et=new EditText(this);
-        et.setHint(t("সুবিধা খুঁজো... যেমন History","Search features... e.g. History"));
+        et.setHint(t("কী খুঁজছেন? যেমন: Backup","What are you looking for? e.g. Backup"));
         et.setTextColor(TEXT); et.setHintTextColor(MUTED);
         et.setBackground(roundBg(CARD,BORDER,999));
         pad(et,14,9,14,9);
@@ -2022,15 +2017,15 @@ public class MainActivity extends Activity {
         outer.addView(sv,new LinearLayout.LayoutParams(-1,0,1f));
 
         String[][] items={
-            {"🏠","Home",t("আজকের Steps","Today's steps"),"home","#22C55E"},
-            {"⭐","Highlights",t("Records ও Badge","Records & badges"),"records","#F59E0B"},
-            {"📅","History",t("আগের দিনের হিসাব","Past days"),"history","#0EA5E9"},
-            {"👤","Profile",t("আপনার তথ্য","Your details"),"profile","#8B5CF6"},
-            {"👣","My Step Day Count",t("মোট সক্রিয় দিন","Total active days"),"daycount","#14B8A6"},
-            {"⏰","Reminders",t("হাঁটা ও Goal Reminder","Walk & goal reminders"),"reminders","#F97316"},
-            {"⚙️","Settings",t("সব অপশন","All options"),"settings","#64748B"},
-            {"🔐","Permissions",t("অনুমতির অবস্থা","Permission status"),"permissions","#EC4899"},
-            {"❓","Help",t("কীভাবে কাজ করে","How it works"),"help","#06B6D4"},
+            {"🏠","Home",t("আজ কত হাঁটলেন","How much you walked today"),"home","#22C55E"},
+            {"📅","History",t("আগের দিনগুলো দেখুন","Look back at past days"),"history","#0EA5E9"},
+            {"⭐","Highlights",t("সেরা দিন আর Badge","Best days and badges"),"records","#F59E0B"},
+            {"👣","My Step Day Count",t("কত দিন ধরে হাঁটছেন","How many active days"),"daycount","#14B8A6"},
+            {"⏰","Reminders",t("সময়মতো মনে করিয়ে দেবে","Timely nudges to walk"),"reminders","#F97316"},
+            {"👤","Profile",t("নাম, Height, Weight","Name, height, weight"),"profile","#8B5CF6"},
+            {"🔐","Permissions",t("কী কী অনুমতি চালু আছে","Which permissions are on"),"permissions","#EC4899"},
+            {"❓","Help",t("প্রশ্নের উত্তর এখানে","Answers to common questions"),"help","#06B6D4"},
+            {"⚙️","Settings",t("ভাষা, থিম, Design","Language, theme, design"),"settings","#64748B"},
         };
         for(String[] it:items){
             LinearLayout line=row();
@@ -2041,14 +2036,13 @@ public class MainActivity extends Activity {
             TextView ic=tv(it[0],17,false,TEXT);
             ic.setGravity(Gravity.CENTER);
             ic.setLayoutParams(lp(dp(42),dp(42)));
-            ic.setBackground(roundBg(Color.parseColor(it[4]),0,12));
+            ic.setBackground(roundBg(Color.parseColor(it[4]),0,999));
             line.addView(ic);
             gapH(line,12);
             LinearLayout mid=col();
             mid.addView(tv(it[1],14.5f,true,TEXT));
             mid.addView(tv(it[2],11.5f,false,MUTED));
             line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
-            line.addView(tv("›",20,false,MUTED));
             final String dest=it[3];
             line.setOnClickListener(v->{
                 drawerOpen=false;
