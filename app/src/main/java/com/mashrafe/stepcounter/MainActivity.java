@@ -641,24 +641,40 @@ public class MainActivity extends Activity {
         }
     }
     /**
-     * Open the system Gallery/Photos picker for a single image.
+     * Open the Photos/Gallery app for picking a single image — never the
+     * file manager (user request, 2026-12-30). Used for every image pick
+     * in the app: profile photo (47), session photo (45) and the bug
+     * report screenshot (48).
      *
-     * ACTION_PICK_IMAGES is Android's Photo Picker: it shows the user's
-     * photos directly and needs no storage permission. It is built into
-     * Android 13+ and backported to some Android 11/12 phones, so try it
-     * whenever an activity can handle it. Only when it is unavailable do
-     * we fall back to ACTION_GET_CONTENT for images. ACTION_OPEN_DOCUMENT
-     * is deliberately not used here because it opens the file manager,
-     * where photos are hard to find (user request, 2026-12-30).
+     * Order of attempts:
+     * 1. ACTION_PICK_IMAGES — Android's Photo Picker (built into
+     *    Android 13+, backported to some Android 11/12 phones). Shows
+     *    photos directly, needs no storage permission.
+     * 2. ACTION_PICK on MediaStore images — opens the Gallery/Photos
+     *    app on phones without the Photo Picker.
+     * 3. ACTION_GET_CONTENT for images, last resort only, so a photo
+     *    can still be picked on a phone with no gallery handler.
+     * ACTION_OPEN_DOCUMENT is deliberately not used for images because
+     * it opens the file manager, where photos are hard to find.
+     * Each step is tried by actually starting it: resolveActivity()
+     * can wrongly return null under Android 11+ package visibility,
+     * which used to skip straight to the file-manager-style chooser.
      */
     void launchPhotoPicker(int requestCode){
         Intent picker=new Intent("android.provider.action.PICK_IMAGES");
         picker.setType("image/*");
         try{
-            if(picker.resolveActivity(getPackageManager())!=null){
-                startActivityForResult(picker,requestCode);
-                return;
-            }
+            startActivityForResult(picker,requestCode);
+            return;
+        }catch(Exception ignored){}
+        Intent gallery=new Intent(Intent.ACTION_PICK);
+        gallery.setDataAndType(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                "image/*");
+        gallery.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{
+            startActivityForResult(gallery,requestCode);
+            return;
         }catch(Exception ignored){}
         Intent fallback=new Intent(Intent.ACTION_GET_CONTENT);
         fallback.addCategory(Intent.CATEGORY_OPENABLE);
@@ -674,6 +690,7 @@ public class MainActivity extends Activity {
                     "No app found for choosing a photo."),Toast.LENGTH_LONG).show();
             if(requestCode==47) editPhotoPicking=false;
             if(requestCode==45) pendingPhotoSessionId=0;
+            if(requestCode==48) sendBugEmail(null);
         }
     }
     void pickProfilePhoto(){ launchPhotoPicker(47); }
@@ -4289,12 +4306,8 @@ public class MainActivity extends Activity {
                     +"\n\nA screenshot helps: press Power + Volume Down together, then pick it with the Screenshot button below."))
             .setPositiveButton(t("✉️ Email করুন","✉️ Email"),(d,w)->sendBugEmail(null))
             .setNeutralButton(t("🖼️ Screenshotসহ পাঠান","🖼️ Send with screenshot"),(d,w)->{
-                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("image/*");
-                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                try{ startActivityForResult(i,48); }
-                catch(Exception e){ sendBugEmail(null); }
+                // Gallery/Photos picker, not the file manager.
+                launchPhotoPicker(48);
             })
             .setNegativeButton(t("📋 Template Copy করুন","📋 Copy template"),(d,w)->{
                 android.content.ClipboardManager cm=(android.content.ClipboardManager)
