@@ -984,6 +984,7 @@ public class MainActivity extends Activity {
             case "privacy": screenPrivacy(content); break;
             case "developer": screenDeveloper(content); break;
             case "about": screenAbout(content); break;
+            case "features": screenFeatures(content); break;
             case "daycount": screenDayCount(content); break;
             case "reminders": screenReminders(content); break;
             case "permissions": screenPermissions(content); break;
@@ -1107,6 +1108,7 @@ public class MainActivity extends Activity {
             case "privacy": return "Privacy Policy";
             case "developer": return "Developer Info";
             case "about": return "About";
+            case "features": return t("সব Feature","All Features");
             case "daycount": return "My Step Day Count";
             case "reminders": return "Reminders";
             case "permissions": return "Permissions";
@@ -3044,6 +3046,10 @@ public class MainActivity extends Activity {
         d.addView(tv(t("প্রতিদিনের হাঁটা-দৌড়ের Step, Distance, Calories, Active Time আর Speed হিসাব করে। Daily Goal, Streak, Records, Badge, History গ্রাফ, Home Screen Widget — সবই আছে। সম্পূর্ণ offline, কোনো account লাগে না।",
                 "Counts your daily walking and running steps, distance, calories, active time and speed. Daily goal, streak, records, badges, history graphs and a home-screen widget — fully offline, no account needed."),12.5f,false,MUTED));
         gap(d,9);
+        Button feat=btn(t("🌟 সব Feature দেখুন","🌟 See all features"),false);
+        feat.setOnClickListener(v->go("features"));
+        d.addView(feat,lpW());
+        gap(d,8);
         Button dev=btn("👨‍💻 Developer Info",false);
         dev.setOnClickListener(v->go("developer"));
         d.addView(dev,lpW());
@@ -3055,6 +3061,50 @@ public class MainActivity extends Activity {
         Button contact=btn(t("✉️ যোগাযোগ / Bug Report","✉️ Contact / Bug Report"),false);
         contact.setOnClickListener(v->contactBugReport());
         d.addView(contact,lpW());
+    }
+
+    /** All-features guide (user 2026-12-30): what the app can do, in
+     *  simple Bangla/English, grouped. Reached from Settings + About. */
+    void screenFeatures(LinearLayout root){
+        String[][][] groups={
+          {{"👣 Step গোনা","👣 Step counting"},
+           {"পা ফেললেই Step বাড়বে — বাটন চাপতে হবে না, নিজে নিজেই গুনবে। ফোনের আসল sensor ব্যবহার হয়, ভুয়া নড়াচড়া বাদ দেওয়া হয়।",
+            "Steps count the moment your foot lands — no button to press. Uses the phone's real sensor and rejects fake movement."},
+           {"Walking আর Running আলাদা হিসাব, Speed আর Active Time-ও দেখা যাবে।",
+            "Walking and running counted separately, with speed and active time."}},
+          {{"🎯 Goal, Streak ও Badge","🎯 Goal, streak & badges"},
+           {"প্রতিদিনের Goal বসাতে পারবেন, পূরণ হলে notification আসবে। পরপর কত দিন Goal পূরণ হলো সেটাই Streak, আর Streak অনুযায়ী Badge পাবেন।",
+            "Set a daily goal and get notified when you reach it. Your streak counts goal days in a row, and badges reward longer streaks."}},
+          {{"📊 History ও Records","📊 History & records"},
+           {"ঘণ্টা অনুযায়ী, সাপ্তাহিক আর মাসিক graph; সেরা দিন, মোট Steps, Highlights — সব দেখা যাবে।",
+            "Hourly, weekly and monthly graphs, your best day, all-time total and highlights."}},
+          {{"🏃 Running / Walking Session","🏃 Running / walking sessions"},
+           {"দৌড় বা হাঁটার আলাদা session: সময়, Distance, Pace, প্রতি কিলোমিটারের হিসাব, GPS Map-এ রাস্তা, আবহাওয়া, voice ঘোষণা।",
+            "Dedicated run/walk sessions: time, distance, pace, per-km splits, GPS route map, weather and voice announcements."}},
+          {{"❤️ স্বাস্থ্য","❤️ Health"},
+           {"Height, Weight, Age, Sex বসালে BMI ও BMR হিসাব হবে। পানি খাওয়া, ঘুম আর খাবারের Calories-ও লিখে রাখতে পারবেন — ১,২৫৯টা খাবারের তালিকাসহ।",
+            "BMI and BMR from your height, weight, age and sex. Log water, sleep and food calories, with a list of 1,259 foods."}},
+          {{"🔔 Reminder ও Widget","🔔 Reminders & widget"},
+           {"হাঁটার reminder, পানির reminder, Home Screen Widget আর Live Notification-এ আজকের Steps।",
+            "Walk and water reminders, a home-screen widget and today's steps in a live notification."}},
+          {{"💾 Backup ও Update","💾 Backup & updates"},
+           {"সব তথ্য Backup করে রাখা যাবে, Auto Backup-ও আছে। নতুন version এলে অ্যাপ নিজেই জানাবে আর অ্যাপের ভেতর থেকেই Update হবে।",
+            "Back up all your data, with auto backup too. The app tells you about new versions and updates from inside the app."}},
+          {{"🔒 Privacy","🔒 Privacy"},
+           {"সব তথ্য শুধু আপনার ফোনে থাকে। কোনো account লাগে না, বিজ্ঞাপন নেই। Internet শুধু Update, আবহাওয়া আর Map-এর জন্য — তাও আপনি চালু করলে।",
+            "All data stays only on your phone. No account, no ads. Internet is only for updates, weather and maps, when you enable them."}},
+          {{"🎨 সাজানো","🎨 Personalise"},
+           {"বাংলা/English ভাষা, Dark/Mid/Light theme, লেখার আকার, রঙ — নিজের মতো সাজাতে পারবেন। Search দিয়ে অ্যাপের সবকিছু খুঁজে পাবেন।",
+            "Bangla/English, dark/mid/light themes, text size and colours. Search finds everything in the app."}},
+        };
+        for(String[][] g:groups){
+            LinearLayout c=card(root);
+            c.addView(tv(t(g[0][0],g[0][1]),16,true,TEXT));
+            for(int i=1;i<g.length;i++){
+                gap(c,6);
+                c.addView(tv("• "+t(g[i][0],g[i][1]),12.5f,false,MUTED));
+            }
+        }
     }
     void screenPrivacy(LinearLayout root){
         LinearLayout c=card(root);
@@ -3413,6 +3463,9 @@ public class MainActivity extends Activity {
                     "My Step Counter Version "+UpdateChecker.currentVersion(this)+" — daily steps, distance, calories, goal, streak and records, fully offline."),12.5f,false,MUTED));
             gap(pa,6);
         }
+        settingRow(pa,"🌟",t("সব Feature", "All Features"),
+            t("এই অ্যাপে কী কী আছে, সহজ ভাষায়","Everything this app can do, in simple words"),
+            "",()->go("features"));
         settingRow(pa,"📄",t("Privacy Policy (পুরোটা পড়ুন)","Privacy Policy (read in full)"),"","",()->go("privacy"));
         settingRow(pa,"👨‍💻","Developer Info",t("কার তৈরি এই অ্যাপ","Who built this app"),"",()->go("developer"));
         settingRow(pa,"✉️",t("যোগাযোগ / Bug Report","Contact / Bug Report"),
@@ -5660,7 +5713,7 @@ public class MainActivity extends Activity {
         root.post(()->{
             if(splashDone||splashLine==null) return;
             splashAnim=android.animation.ValueAnimator.ofFloat(0f,1f);
-            splashAnim.setDuration(5000);
+            splashAnim.setDuration(3500);
             splashAnim.setInterpolator(
                 new android.view.animation.LinearInterpolator());
             splashAnim.addUpdateListener(a->

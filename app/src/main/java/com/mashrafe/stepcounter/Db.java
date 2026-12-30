@@ -231,6 +231,31 @@ public class Db extends SQLiteOpenHelper {
         return d.steps;
     }
 
+    /** Subtract steps (provisional detector steps the hardware counter
+     *  never confirmed). Clamped at zero per bucket/hour; goal latch
+     *  recomputed so an inflated total cannot keep a goal 'met'. */
+    public synchronized int removeSteps(String date,int delta,boolean running,int hour){
+        if(delta<=0) return day(date).steps;
+        Day d=day(date);
+        d.steps=Math.max(0,d.steps-delta);
+        if(running) d.run=Math.max(0,d.run-delta);
+        else d.walk=Math.max(0,d.walk-delta);
+        // Keep walk+run consistent with total after clamping.
+        int excess=(d.walk+d.run)-d.steps;
+        if(excess>0){ int cut=Math.min(d.walk,excess); d.walk-=cut; excess-=cut;
+            if(excess>0) d.run=Math.max(0,d.run-excess); }
+        d.goalMet=d.goal>0&&d.steps>=d.goal;
+        SQLiteDatabase db=getWritableDatabase();
+        writeDay(db,d);
+        Cursor cur=getReadableDatabase().rawQuery("SELECT steps FROM hours WHERE date=? AND hour=?",
+                new String[]{date,String.valueOf(hour)});
+        int h=cur.moveToFirst()?cur.getInt(0):0; cur.close();
+        ContentValues hv=new ContentValues();
+        hv.put("date",date); hv.put("hour",hour); hv.put("steps",Math.max(0,h-delta));
+        db.insertWithOnConflict("hours",null,hv,SQLiteDatabase.CONFLICT_REPLACE);
+        return d.steps;
+    }
+
     /** Legacy signature kept for compatibility. Prefer the active-seconds
      *  overload: newActiveMinute=true used to credit a full minute for even
      *  a single step. */

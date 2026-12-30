@@ -35,6 +35,7 @@ import android.os.Vibrator;
 import android.Manifest;
 import android.speech.tts.TextToSpeech;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashSet;
@@ -85,6 +86,65 @@ public class StepService extends Service implements SensorEventListener {
     // and only the excess (steps the detector missed) is added.
     private long pendingDetector=0;
     private long lastCounterElapsedMs=0;
+    // v2.1 accuracy fix: detector steps are PROVISIONAL. Google's docs:
+    // TYPE_STEP_DETECTOR has lower accuracy / more false positives than
+    // TYPE_STEP_COUNTER, which does extra processing to eliminate them.
+    // v2.0 only prevented double-counting, so every detector false
+    // positive stayed in the total forever (user: few steps walked,
+    // count much higher). Now each provisional step is queued with its
+    // time; a counter delta confirms the oldest ones, and any step the
+    // counter has not confirmed within CONFIRM_WINDOW_MS is subtracted
+    // back out. The counter is the source of truth; the detector only
+    // makes the display instant. Pending is also capped and debounced,
+    // so the displayed total can run ahead of the truth by at most
+    // MAX_PENDING steps, and only briefly.
+    private static final long CONFIRM_WINDOW_MS=15_000;
+    private static final int MAX_PENDING=8;
+    private static final long DETECTOR_MIN_INTERVAL_MS=280; // <=214/min
+    private final ArrayDeque<long[]> pendingQueue=new ArrayDeque<>(); // {eventMs,hour,running}
+    private long lastDetectorElapsedMs=0;
+
+    private void persistPending(SharedPreferences.Editor ed){
+        StringBuilder sb=new StringBuilder();
+        for(long[] q:pendingQueue){
+            if(sb.length()>0) sb.append(';');
+            sb.append(q[0]).append(':').append(q[1]).append(':').append(q[2]);
+        }
+        ed.putLong("pending_detector",pendingQueue.size())
+          .putString("pending_queue",sb.toString());
+        pendingDetector=pendingQueue.size();
+    }
+    /** Remove provisional steps the counter never confirmed. */
+    private void expirePending(long nowMs){
+        boolean changed=false;
+        while(!pendingQueue.isEmpty()
+                && nowMs-pendingQueue.peekFirst()[0]>CONFIRM_WINDOW_MS){
+            long[] q=pendingQueue.pollFirst();
+            Calendar c=Calendar.getInstance(); c.setTimeInMillis(q[0]);
+            Db.get(this).removeSteps(Db.fmt(c.getTime()),1,q[2]==1,(int)q[1]);
+            changed=true;
+        }
+        if(changed){
+            SharedPreferences.Editor ed=Prefs.sp(this).edit();
+            persistPending(ed); ed.apply();
+            updateLiveNotification(true); StepWidget.updateAll(this);
+            notifyStepListener();
+        }
+    }
+    /** Drop all provisional steps (pause/baseline/reboot: no counter
+     *  delta will ever confirm them, so they must not stay). */
+    private void discardPending(){
+        if(pendingQueue.isEmpty()){ pendingDetector=0; return; }
+        for(long[] q:pendingQueue){
+            Calendar c=Calendar.getInstance(); c.setTimeInMillis(q[0]);
+            Db.get(this).removeSteps(Db.fmt(c.getTime()),1,q[2]==1,(int)q[1]);
+        }
+        pendingQueue.clear(); pendingDetector=0;
+        SharedPreferences.Editor ed=Prefs.sp(this).edit();
+        persistPending(ed); ed.apply();
+        updateLiveNotification(true); StepWidget.updateAll(this);
+        notifyStepListener();
+    }
     /** UI hook: called (main thread) right after steps are written. */
     public static volatile Runnable stepListener=null;
     private long lastNotifAt=0; private int lastNotifSteps=-1;
@@ -446,6 +506,27 @@ public class StepService extends Service implements SensorEventListener {
         lastCadenceBase=sFloat(sp,"last_cadence",0f);
         lastCadenceEventMs=sLong(sp,"last_cadence_at",0);
         pendingDetector=sLong(sp,"pending_detector",0);
+        // Restore provisional queue; a v2.0 pending count with no queue
+        // is unconfirmed detector steps already in the total: subtract
+        // them now — if they were real, the next counter delta
+        // (raw-last_raw) re-adds them, so the total converges to the
+        // counter either way.
+        try{
+            String pq=sStr(sp,"pending_queue","");
+            if(!pq.isEmpty()) for(String part:pq.split(";")){
+                String[] f=part.split(":");
+                if(f.length==3) pendingQueue.addLast(new long[]{
+                    Long.parseLong(f[0]),Long.parseLong(f[1]),Long.parseLong(f[2])});
+            }
+        }catch(Exception ignored){ pendingQueue.clear(); }
+        if(pendingQueue.isEmpty()&&pendingDetector>0){
+            long legacy=Math.min(pendingDetector,100_000);
+            Calendar c=Calendar.getInstance();
+            Db.get(this).removeSteps(Db.today(),(int)legacy,false,
+                    c.get(Calendar.HOUR_OF_DAY));
+        }
+        pendingDetector=pendingQueue.size();
+        { SharedPreferences.Editor ed=sp.edit(); persistPending(ed); ed.apply(); }
         lastCounterElapsedMs=sLong(sp,"last_counter_elapsed",0);
         sm=(SensorManager)getSystemService(SENSOR_SERVICE);
         Sensor step=sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
@@ -461,12 +542,20 @@ public class StepService extends Service implements SensorEventListener {
             if(detector!=null)
                 sm.registerListener(this,detector,
                         SensorManager.SENSOR_DELAY_FASTEST,0);
-        }else{
-            Sensor acc=sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-            // 10 ms sampling, no batching: fallback steps also land
-            // immediately instead of in delayed chunks.
-            if(acc!=null) sm.registerListener(this,acc,10_000,0);
         }
+        // Sensor fusion (v2.1): accelerometer + gyroscope run alongside
+        // the hardware step sensors. They never add steps on their own
+        // when hardware exists — they only veto provisional detector
+        // steps that look like shaking/vehicle vibration rather than a
+        // footfall (no impact peak, violent rotation). The counter
+        // remains the source of truth, so a wrong veto can only delay
+        // the instant display, never lose a real step. Without hardware
+        // step sensors the accelerometer becomes the counter, with
+        // adaptive threshold + gait-rhythm validation (below).
+        Sensor acc=sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if(acc!=null) sm.registerListener(this,acc,20_000,0); // 50 Hz
+        Sensor gyro=sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+        if(gyro!=null) sm.registerListener(this,gyro,50_000,0); // 20 Hz
         Sensor pressure=sm.getDefaultSensor(Sensor.TYPE_PRESSURE);
         if(pressure!=null) sm.registerListener(this,pressure,SensorManager.SENSOR_DELAY_NORMAL);
         sp.edit().putBoolean("has_barometer",pressure!=null)
@@ -591,6 +680,7 @@ public class StepService extends Service implements SensorEventListener {
         handler.postDelayed(tickRunnable,delayMs);
     }
     private void tick(){
+        expirePending(System.currentTimeMillis());
         if(!canCount(this)){ guardStop(); return; }
         String t=Db.today();
         if(!t.equals(currentDate)){
@@ -1000,6 +1090,11 @@ public class StepService extends Service implements SensorEventListener {
 
     // ---------- sensor ----------
     private float lastMag=0; private long lastAccelStepAt=0;
+    // Fusion state: recent impact peak (footfall) and violent motion.
+    private long lastImpactPeakMs=0; private long violentUntilMs=0;
+    private float magMin=9.8f, magMax=9.8f; // adaptive threshold window
+    private long lastPeakCandidateMs=0; private int rhythmCount=0;
+    private boolean gaitValidated=false;
     private float lastAltitude=Float.NaN;
 
     /** SensorEvent.timestamp is nanoseconds since boot; convert to wall
@@ -1041,13 +1136,49 @@ public class StepService extends Service implements SensorEventListener {
             long elapsedMs=e.timestamp>0?e.timestamp/1_000_000L
                     :SystemClock.elapsedRealtime();
             onDetectorStep(eventMs,elapsedMs);
+        }else if(e.sensor.getType()==Sensor.TYPE_GYROSCOPE){
+            float gx=e.values[0],gy=e.values[1],gz=e.values[2];
+            float rot=(float)Math.sqrt(gx*gx+gy*gy+gz*gz);
+            // >6 rad/s is violent shaking, not walking/running gait.
+            if(rot>6f) violentUntilMs=eventMs+600;
         }else if(e.sensor.getType()==Sensor.TYPE_ACCELEROMETER){
             float x=e.values[0],y=e.values[1],z=e.values[2];
             float mag=(float)Math.sqrt(x*x+y*y+z*z);
-            if(mag>13.5f && lastMag<=13.5f && eventMs-lastAccelStepAt>240){
-                long span=prevStepEventMs>0?eventMs-prevStepEventMs:-1;
-                lastAccelStepAt=eventMs;
-                onSteps(1,eventMs,span);
+            if(mag>30f) violentUntilMs=eventMs+600; // drop / hard shake
+            // Adaptive threshold: track recent magnitude range, decay it
+            // toward gravity so the threshold follows walk vs run.
+            magMin=Math.min(mag,magMin+(9.8f-magMin)*0.002f);
+            magMax=Math.max(mag,magMax+(9.8f-magMax)*0.002f);
+            float thresh=Math.max(11.5f,Math.min(16f,(magMin+magMax)/2f+1.2f));
+            boolean peak=mag>thresh&&lastMag<=thresh
+                    &&eventMs-lastAccelStepAt>280;
+            if(peak){
+                lastImpactPeakMs=eventMs;
+                if(!usingHardware){
+                    // Fallback counting with gait-rhythm validation:
+                    // isolated peaks (shake, vehicle bump) never count;
+                    // 3 peaks at a walking/running rhythm (300-1100 ms
+                    // apart) validate the burst and count retroactively,
+                    // then each further rhythmic peak counts at once.
+                    long gap=lastPeakCandidateMs>0
+                            ?eventMs-lastPeakCandidateMs:-1;
+                    if(gap>=300&&gap<=1100){
+                        rhythmCount++;
+                        if(!gaitValidated&&rhythmCount>=3){
+                            gaitValidated=true;
+                            lastAccelStepAt=eventMs;
+                            onSteps(3,eventMs,gap*2);
+                        }else if(gaitValidated){
+                            long span=prevStepEventMs>0
+                                    ?eventMs-prevStepEventMs:-1;
+                            lastAccelStepAt=eventMs;
+                            onSteps(1,eventMs,span);
+                        }
+                    }else{
+                        rhythmCount=1; gaitValidated=false;
+                    }
+                    lastPeakCandidateMs=eventMs;
+                }
             }
             lastMag=mag;
         }
@@ -1063,15 +1194,31 @@ public class StepService extends Service implements SensorEventListener {
         SharedPreferences sp=Prefs.sp(this);
         if(Prefs.paused(this)||!canCount(this)
                 ||sBool(sp,"baseline_pending",false)){
-            if(pendingDetector!=0){
-                pendingDetector=0;
-                sp.edit().putLong("pending_detector",0).apply();
-            }
+            discardPending();
             return;
         }
         if(elapsedMs<=lastCounterElapsedMs) return;
-        pendingDetector++;
-        sp.edit().putLong("pending_detector",pendingDetector).apply();
+        // Debounce: two real footfalls cannot be <280 ms apart
+        // (>214 steps/min); faster detector events are shake/false.
+        if(lastDetectorElapsedMs>0
+                && elapsedMs-lastDetectorElapsedMs<DETECTOR_MIN_INTERVAL_MS)
+            return;
+        // Fusion veto: violent shake/rotation, or no footfall impact
+        // peak anywhere near this detector event (phone on a table,
+        // vehicle vibration) -> do not show it provisionally. If it
+        // was real, the counter delta still adds it moments later.
+        if(eventMs<violentUntilMs) return;
+        if(lastImpactPeakMs>0
+                &&Math.abs(eventMs-lastImpactPeakMs)>900) return;
+        expirePending(eventMs);
+        // Cap: never run more than MAX_PENDING unconfirmed steps ahead
+        // of the authoritative counter.
+        if(pendingQueue.size()>=MAX_PENDING) return;
+        lastDetectorElapsedMs=elapsedMs;
+        Calendar c=Calendar.getInstance(); c.setTimeInMillis(eventMs);
+        pendingQueue.addLast(new long[]{eventMs,c.get(Calendar.HOUR_OF_DAY),
+                runningState?1:0});
+        { SharedPreferences.Editor ed=sp.edit(); persistPending(ed); ed.apply(); }
         long span=prevStepEventMs>0?eventMs-prevStepEventMs:-1;
         onSteps(1,eventMs,span);
     }
@@ -1108,9 +1255,8 @@ public class StepService extends Service implements SensorEventListener {
                 .putLong("last_seen_elapsed",eventElapsedMs)
                 .putBoolean("baseline_pending",false);
         if(lastRaw<0||baseline){
-            pendingDetector=0;
-            ed.putLong("pending_detector",0)
-              .putLong("last_counter_elapsed",eventElapsedMs).apply();
+            ed.putLong("last_counter_elapsed",eventElapsedMs).apply();
+            discardPending();
             prevStepEventMs=eventMs;
             return;
         }
@@ -1122,9 +1268,8 @@ public class StepService extends Service implements SensorEventListener {
         else if(lastSeenElapsed>0) gapMs=Math.max(0,eventElapsedMs-lastSeenElapsed);
         else gapMs=-1; // legacy install: no timestamp stored yet
         if(Prefs.paused(this)||!canCount(this)){
-            pendingDetector=0;
-            ed.putLong("pending_detector",0)
-              .putLong("last_counter_elapsed",eventElapsedMs).apply();
+            ed.putLong("last_counter_elapsed",eventElapsedMs).apply();
+            discardPending();
             prevStepEventMs=eventMs;
             Prefs.clearCadence(this);
             emaCadence=0; runningState=false; lastCadenceBase=0;
@@ -1132,17 +1277,18 @@ public class StepService extends Service implements SensorEventListener {
         }
         lastCounterElapsedMs=eventElapsedMs;
         ed.putLong("last_counter_elapsed",eventElapsedMs);
-        if(rebooted) pendingDetector=0; // pre-reboot pending already counted
-        if(delta<=0){ ed.putLong("pending_detector",pendingDetector).apply(); return; }
+        if(rebooted) discardPending(); // new boot counter cannot confirm old
+        expirePending(eventMs);
+        if(delta<=0){ persistPending(ed); ed.apply(); return; }
         // Steps the detector already counted instantly are inside this
         // delta: pay them back, add only the excess. If the detector
         // counted more than the counter confirms (false positive or
         // steps after this event's timestamp), the remainder stays
         // pending and absorbs future delta — totals stay correct.
-        long alreadyCounted=Math.min(pendingDetector,delta);
-        pendingDetector-=alreadyCounted;
+        long alreadyCounted=Math.min(pendingQueue.size(),delta);
+        for(long i=0;i<alreadyCounted;i++) pendingQueue.pollFirst();
         long effective=delta-alreadyCounted;
-        ed.putLong("pending_detector",pendingDetector);
+        persistPending(ed);
         if(effective<=0){ ed.apply(); return; }
         boolean distribute=gapMs>180_000||effective>3000||gapMs<0;
         if(distribute){
