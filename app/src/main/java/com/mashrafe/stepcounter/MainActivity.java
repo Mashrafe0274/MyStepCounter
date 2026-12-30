@@ -154,8 +154,8 @@ public class MainActivity extends Activity {
 
     LinearLayout card(LinearLayout parent){
         LinearLayout c=col();
-        c.setBackground(roundBg(CARD,BORDER,18));
-        pad(c,13,12,13,12);
+        c.setBackground(roundBg(CARD,BORDER,20));
+        pad(c,15,14,15,14);
         LinearLayout.LayoutParams p=lpW(); p.bottomMargin=dp(11);
         parent.addView(c,p);
         return c;
@@ -168,7 +168,7 @@ public class MainActivity extends Activity {
     }
     Button btn(String s,boolean primary){
         Button b=new Button(this);
-        b.setText(s); b.setTextSize(ts(14)); b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setText(s); b.setTextSize(ts(15)); b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(primary?Color.parseColor("#052E16"):TEXT);
         b.setBackground(roundBg(primary?ACCENT:CARD,primary?ACCENT:BORDER,14));
         b.setAllCaps(false);
@@ -448,8 +448,8 @@ public class MainActivity extends Activity {
             }
             LinearLayout names=col();
             LinearLayout.LayoutParams np=lp(0,-2); np.weight=1;
-            names.addView(tv(screenTitle(),16,true,TEXT));
-            names.addView(tv(screenSubtitle(),11,false,MUTED));
+            names.addView(tv(screenTitle(),20,true,TEXT));
+            names.addView(tv(screenSubtitle(),13,false,MUTED));
             bar.addView(names,np);
             bar.addView(iconBtn("👑",0,()->go("records")));
             gapH(bar,6);
@@ -521,10 +521,10 @@ public class MainActivity extends Activity {
         nav.addView(navItem("🏠","Home",screen.equals("home"),()->goRoot("home")));
         nav.addView(navItem("📅","History",screen.equals("history"),()->goRoot("history")));
         // centre raised footprints button
-        TextView centre=tv("👣",20,false,ONACCENT);
+        TextView centre=tv("👣",23,false,ONACCENT);
         centre.setGravity(Gravity.CENTER);
         centre.setBackground(roundBg(ACCENT,ACCENT,999));
-        LinearLayout.LayoutParams cp=lp(dp(50),dp(50));
+        LinearLayout.LayoutParams cp=lp(dp(54),dp(54));
         cp.topMargin=dp(-16);
         centre.setLayoutParams(cp);
         centre.setOnClickListener(v->go("quick"));
@@ -539,8 +539,8 @@ public class MainActivity extends Activity {
         l.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams p=lp(0,-2); p.weight=1;
         l.setLayoutParams(p);
-        TextView i=tv(icon,16,false,active?ACCENT2:MUTED); i.setGravity(Gravity.CENTER);
-        TextView t=tv(label,11,active,active?ACCENT2:MUTED); t.setGravity(Gravity.CENTER);
+        TextView i=tv(icon,20,false,active?ACCENT2:MUTED); i.setGravity(Gravity.CENTER);
+        TextView t=tv(label,12,active,active?ACCENT2:MUTED); t.setGravity(Gravity.CENTER);
         l.addView(i); l.addView(t);
         if(active) l.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,999));
         pad(l,2,4,2,4);
@@ -564,13 +564,13 @@ public class MainActivity extends Activity {
         int goal=Prefs.goal(this);
         int pct=goal>0?Math.min(100,today.steps*100/goal):0;
 
-        root.addView(tv(greeting(),20,true,TEXT));
-        root.addView(tv(t("আজকের Step, Goal আর সব হিসাব এক জায়গায়","Today's steps, goal and stats in one place"),12.5f,false,MUTED));
+        root.addView(tv(greeting(),22,true,TEXT));
+        root.addView(tv(t("আজকের Step, Goal আর সব হিসাব এক জায়গায়","Today's steps, goal and stats in one place"),13.5f,false,MUTED));
         gap(root,12);
 
         LinearLayout c=card(root);
         LinearLayout head=row();
-        TextView ht=tv(t("আজকের অগ্রগতি","Today's Progress"),15.5f,true,TEXT);
+        TextView ht=tv(t("আজকের অগ্রগতি","Today's Progress"),17f,true,TEXT);
         head.addView(ht,new LinearLayout.LayoutParams(0,-2,1f));
         TextView datePill=pill("📅 "+dateShort(Db.today()));
         datePill.setOnClickListener(v->goRoot("history"));
@@ -685,9 +685,9 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams p=lp(0,-2); p.weight=1;
                 if(j==i) p.rightMargin=dp(5); else p.leftMargin=dp(5);
                 m.setLayoutParams(p);
-                m.addView(tv(metrics[j][1],12,false,MUTED));
+                m.addView(tv(metrics[j][1],13,false,MUTED));
                 LinearLayout vr=row();
-                vr.addView(tv(metrics[j][2],19,true,TEXT));
+                vr.addView(tv(metrics[j][2],21,true,TEXT));
                 gapH(vr,4);
                 vr.addView(tv(metrics[j][3],11,false,MUTED));
                 m.addView(vr);
@@ -939,7 +939,7 @@ public class MainActivity extends Activity {
         Db db=Db.get(this); int goal=Prefs.goal(this);
         Db.Day best=db.bestDay();
         LinearLayout c=card(root);
-        c.addView(tv(t("আপনার Records","Your Records"),15.5f,true,TEXT));
+        c.addView(tv(t("আপনার Records","Your Records"),17.5f,true,TEXT));
         gap(c,8);
         String[][] rows={
             {"🔥 Streak",bnNum(String.valueOf(db.streak(goal)))+t(" দিন"," days")},
@@ -976,7 +976,7 @@ public class MainActivity extends Activity {
             line.addView(ic);
             gapH(line,11);
             LinearLayout mid=col();
-            mid.addView(tv(bn()?b.titleBn:b.titleEn,14,true,b.earned()?TEXT:MUTED));
+            mid.addView(tv(bn()?b.titleBn:b.titleEn,15.5f,true,b.earned()?TEXT:MUTED));
             mid.addView(tv(b.earned()?t("✅ অর্জন হয়েছে","✅ Earned")
                     :fmtInt(Math.min(b.current,b.target))+" / "+fmtInt(b.target),11.5f,false,MUTED));
             line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
@@ -1032,15 +1032,15 @@ public class MainActivity extends Activity {
         LinearLayout line=row();
         LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(4); p.bottomMargin=dp(4);
         line.setLayoutParams(p);
-        TextView iconBox=tv(icon,15,false,TEXT);
+        TextView iconBox=tv(icon,20,false,TEXT);
         iconBox.setGravity(Gravity.CENTER);
-        iconBox.setLayoutParams(lp(dp(34),dp(34)));
-        iconBox.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,10));
+        iconBox.setLayoutParams(lp(dp(44),dp(44)));
+        iconBox.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,13));
         line.addView(iconBox);
         gapH(line,10);
         LinearLayout mid=col();
-        mid.addView(tv(title,14,true,TEXT));
-        if(subtitle!=null&&!subtitle.isEmpty()) mid.addView(tv(subtitle,11.5f,false,MUTED));
+        mid.addView(tv(title,15.5f,true,TEXT));
+        if(subtitle!=null&&!subtitle.isEmpty()) mid.addView(tv(subtitle,12.5f,false,MUTED));
         line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
         if(value!=null&&!value.isEmpty()){
             TextView valuePill=pill(value);
@@ -1063,11 +1063,15 @@ public class MainActivity extends Activity {
         LinearLayout line=row();
         LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(4); p.bottomMargin=dp(4);
         line.setLayoutParams(p);
-        line.addView(tv(icon,17,false,TEXT));
+        TextView tIcon=tv(icon,20,false,TEXT);
+        tIcon.setGravity(Gravity.CENTER);
+        tIcon.setLayoutParams(lp(dp(44),dp(44)));
+        tIcon.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,13));
+        line.addView(tIcon);
         gapH(line,10);
         LinearLayout mid=col();
-        mid.addView(tv(title,14,true,TEXT));
-        if(subtitle!=null&&!subtitle.isEmpty()) mid.addView(tv(subtitle,11.5f,false,MUTED));
+        mid.addView(tv(title,15.5f,true,TEXT));
+        if(subtitle!=null&&!subtitle.isEmpty()) mid.addView(tv(subtitle,12.5f,false,MUTED));
         line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
         line.addView(toggleView(on,onClick));
         pad(line,2,5,2,5);
@@ -1095,7 +1099,7 @@ public class MainActivity extends Activity {
         c.addView(stats);
 
         LinearLayout e=card(root);
-        e.addView(tv(t("তথ্য বদলান","Edit Details"),15,true,TEXT));
+        e.addView(tv(t("তথ্য বদলান","Edit Details"),17,true,TEXT));
         settingRow(e,"👤",t("নাম","Name"),"",Prefs.name(this),()->
             inputDialog(t("নাম","Name"),Prefs.name(this),false,v->{
                 if(!v.isEmpty()){ sp().edit().putString("name",v).apply(); render(); }
@@ -1270,7 +1274,7 @@ public class MainActivity extends Activity {
         EditText et=new EditText(this);
         et.setHint(t("যেমন: ওজন, update, 2026-12-30, 8000","e.g. weight, আপডেট, 2026-12-30, 8000"));
         et.setText(searchQuery);
-        et.setTextColor(TEXT); et.setHintTextColor(MUTED);
+        et.setTextColor(TEXT); et.setHintTextColor(MUTED); et.setTextSize(ts(15));
         et.setBackground(roundBg(BG,BORDER,12));
         pad(et,12,10,12,10);
         c.addView(et,lpW());
@@ -1360,12 +1364,12 @@ public class MainActivity extends Activity {
                 LinearLayout line=row();
                 TextView ic=tv(item.icon,18,false,TEXT);
                 ic.setGravity(Gravity.CENTER);
-                ic.setLayoutParams(lp(dp(42),dp(42)));
+                ic.setLayoutParams(lp(dp(46),dp(46)));
                 ic.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),BORDER,999));
                 line.addView(ic);
                 gapH(line,11);
                 LinearLayout mid=col();
-                mid.addView(tv(item.title,13.5f,true,TEXT));
+                mid.addView(tv(item.title,15,true,TEXT));
                 if(item.sub!=null&&!item.sub.isEmpty()) mid.addView(tv(item.sub,11.5f,false,MUTED));
                 line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
                 line.addView(tv("›",19,false,MUTED));
@@ -1431,7 +1435,7 @@ public class MainActivity extends Activity {
         Db.Day today=Db.get(this).day(Db.today());
         int goal=Prefs.goal(this);
         LinearLayout c=card(root);
-        c.addView(tv(t("আজকের সারাংশ","Today's Summary"),15.5f,true,TEXT));
+        c.addView(tv(t("আজকের সারাংশ","Today's Summary"),17.5f,true,TEXT));
         gap(c,7);
         c.addView(tv(fmtInt(today.steps)+" / "+fmtInt(goal)+" Steps ("+(goal>0?Math.min(100,today.steps*100/goal):0)+"%)",17,true,ACCENT2));
         c.addView(tv(String.format(Locale.US,"📍 %.1f km   🔥 %.0f kcal   ⏱️ %d min",
@@ -1453,13 +1457,13 @@ public class MainActivity extends Activity {
         c.addView(hourly,lpW());
 
         LinearLayout w=card(root);
-        w.addView(tv(t("🏠 Home Screen Widget","🏠 Home Screen Widget"),15,true,TEXT));
+        w.addView(tv(t("🏠 Home Screen Widget","🏠 Home Screen Widget"),17,true,TEXT));
         gap(w,6);
         w.addView(tv(t("Home screen-এ খালি জায়গায় চেপে ধরে Widgets বেছে নিন, তারপর \"My Step Counter\" Widget যোগ করুন। অ্যাপ না খুলেই আজকের Steps দেখা যাবে।",
                 "Long-press your home screen, choose Widgets, then add the \"My Step Counter\" widget to see today's steps without opening the app."),12.5f,false,MUTED));
 
         LinearLayout b=card(root);
-        b.addView(tv(t("🔋 Background-এ গোনা নিশ্চিত করুন","🔋 Keep counting in background"),15,true,TEXT));
+        b.addView(tv(t("🔋 Background-এ গোনা নিশ্চিত করুন","🔋 Keep counting in background"),17,true,TEXT));
         gap(b,6);
         b.addView(tv(t("কিছু ফোন ব্যাটারি বাঁচাতে অ্যাপ বন্ধ করে দেয়, তাতে Step মিস হতে পারে। এই অ্যাপের জন্য Battery restriction বন্ধ রাখুন এবং Autostart চালু রাখুন।",
                 "Some phones kill apps to save battery, which can miss steps. Allow this app to run in the background and enable Autostart for it."),12.5f,false,MUTED));
@@ -1483,7 +1487,7 @@ public class MainActivity extends Activity {
         boolean hw=sp().getBoolean("sensor_hardware",true);
         String name=sp().getString("sensor_name","—");
         LinearLayout c=card(root);
-        c.addView(tv("Sensor",15.5f,true,TEXT));
+        c.addView(tv("Sensor",17.5f,true,TEXT));
         gap(c,7);
         c.addView(tv(hw?t("✅ Hardware Step Sensor ব্যবহার হচ্ছে","✅ Hardware step sensor in use")
                 :t("⚠️ Accelerometer দিয়ে গোনা হচ্ছে (এই ফোনে Hardware Step Sensor নেই)",
@@ -1498,7 +1502,7 @@ public class MainActivity extends Activity {
                 "Honestly, no app can guarantee 100% accuracy. Pocket carry works best; hand carry or vehicle vibration can cause small differences. You can Pause while travelling."),12.5f,false,MUTED));
 
         LinearLayout o=card(root);
-        o.addView(tv("● Offline",15.5f,true,TEXT));
+        o.addView(tv("● Offline",17.5f,true,TEXT));
         gap(o,6);
         o.addView(tv(t("Step গোনা আর আপনার সব তথ্য সম্পূর্ণ offline — ফোনেই থাকে, কোথাও পাঠানো হয় না। Internet শুধু Settings থেকে Update চেক করার সময় ব্যবহার হয়, তাও আপনি চাইলে।",
                 "Step counting and all your data are fully offline on this phone, never sent anywhere. Internet is used only when you check for updates in Settings."),12.5f,false,MUTED));
@@ -1530,7 +1534,7 @@ public class MainActivity extends Activity {
         gap(c,7);
         c.addView(pill("Version 1.0 (Build 1)"));
         LinearLayout d=card(root);
-        d.addView(tv(t("এই অ্যাপ কী করে","What this app does"),15,true,TEXT));
+        d.addView(tv(t("এই অ্যাপ কী করে","What this app does"),17,true,TEXT));
         gap(d,6);
         d.addView(tv(t("প্রতিদিনের হাঁটা-দৌড়ের Step, Distance, Calories, Active Time আর Speed হিসাব করে। Daily Goal, Streak, Records, Badge, History গ্রাফ, Home Screen Widget — সবই আছে। সম্পূর্ণ offline, কোনো account লাগে না।",
                 "Counts your daily walking and running steps, distance, calories, active time and speed. Daily goal, streak, records, badges, history graphs and a home-screen widget — fully offline, no account needed."),12.5f,false,MUTED));
@@ -1614,7 +1618,7 @@ public class MainActivity extends Activity {
         LinearLayout list=col();
         list.setBackground(roundBg(CARD,BORDER,20));
         pad(list,16,14,16,10);
-        list.addView(tv(title,16,true,TEXT));
+        list.addView(tv(title,18,true,TEXT));
         gap(list,10);
         AlertDialog dlg=new AlertDialog.Builder(this).setView(list).create();
         for(int i=0;i<labels.length;i++){
@@ -1629,7 +1633,7 @@ public class MainActivity extends Activity {
             dot.setBackground(roundBg(i==selected?ACCENT:Color.TRANSPARENT,i==selected?ACCENT:BORDER,999));
             line.addView(dot);
             gapH(line,11);
-            line.addView(tv(labels[i],14.5f,i==selected,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
+            line.addView(tv(labels[i],16,i==selected,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
             final int idx=i;
             line.setOnClickListener(v->{ dlg.dismiss(); cb.picked(idx); });
             list.addView(line);
@@ -1683,7 +1687,7 @@ public class MainActivity extends Activity {
         st.setOnClickListener(v->go("quick"));
         // General: Language + Appearance (pill values, picker dialogs)
         LinearLayout g=card(root);
-        g.addView(tv(t("সাধারণ","General"),15,true,TEXT));
+        g.addView(tv(t("সাধারণ","General"),17,true,TEXT));
         settingRow(g,"🌐","Language",t("অ্যাপের ভাষা বেছে নিন","Choose app language"),
             bn()?"বাংলা":"English",()->
             showPicker("Language",new String[]{"বাংলা","English"},bn()?0:1,idx->{
@@ -1749,7 +1753,7 @@ public class MainActivity extends Activity {
 
         // Counting
         LinearLayout cn=card(root);
-        cn.addView(tv(t("Step গোনা","Counting"),15,true,TEXT));
+        cn.addView(tv(t("Step গোনা","Counting"),17,true,TEXT));
         settingRow(cn,"🎯","Daily Goal","",fmtInt(Prefs.goal(this))+" Steps",()->
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
                 try{ int gv=Integer.parseInt(v); if(gv>=100&&gv<=100000){
@@ -1774,7 +1778,7 @@ public class MainActivity extends Activity {
 
         // Data
         LinearLayout da=card(root);
-        da.addView(tv(t("তথ্য (Backup)","Data (Backup)"),15,true,TEXT));
+        da.addView(tv(t("তথ্য (Backup)","Data (Backup)"),17,true,TEXT));
         settingRow(da,"💾",t("Backup বের করুন","Export Backup"),
             t("সব দিনের হিসাব ফাইলে সেভ করুন।","Save all your history to a file."),"",this::exportBackup);
         settingRow(da,"📂",t("Backup ফিরিয়ে আনুন","Import Backup"),
@@ -1786,7 +1790,7 @@ public class MainActivity extends Activity {
         uh.addView(tv("🔄",17,false,TEXT));
         gapH(uh,9);
         LinearLayout um=col();
-        um.addView(tv("App Update",15,true,TEXT));
+        um.addView(tv("App Update",17,true,TEXT));
         um.addView(tv(t("নতুন version এলে এখান থেকে জানা যাবে। Step গোনা সবসময় offline, internet শুধু এই চেকের জন্য।",
                 "Internet is only for checking and downloading updates. Counting and data stay fully offline."),11.5f,false,MUTED));
         uh.addView(um,new LinearLayout.LayoutParams(0,-2,1f));
@@ -1975,7 +1979,7 @@ public class MainActivity extends Activity {
         head.addView(iconBtn("←",0,()->{ drawerOpen=false; render(); }));
         gapH(head,10);
         LinearLayout titles=col();
-        titles.addView(tv(t("সব মেনু","All Menu"),19,true,TEXT));
+        titles.addView(tv(t("সব মেনু","All Menu"),21,true,TEXT));
         titles.addView(tv(t("যেখানে যেতে চান বেছে নিন","Pick where you want to go"),12,false,MUTED));
         titles.addView(tv("👣 "+fmtInt(Db.get(this).day(Db.today()).steps)+" Steps • 🔥 "
                 +Db.get(this).streak(Prefs.goal(this))+t(" দিনের Streak","-day Streak"),12,true,ACCENT2));
@@ -1988,7 +1992,7 @@ public class MainActivity extends Activity {
         LinearLayout searchRow=row();
         EditText et=new EditText(this);
         et.setHint(t("কী খুঁজছেন? যেমন: Backup","What are you looking for? e.g. Backup"));
-        et.setTextColor(TEXT); et.setHintTextColor(MUTED);
+        et.setTextColor(TEXT); et.setHintTextColor(MUTED); et.setTextSize(ts(15));
         et.setBackground(roundBg(CARD,BORDER,999));
         pad(et,14,9,14,9);
         et.setSingleLine(true);
@@ -2033,15 +2037,15 @@ public class MainActivity extends Activity {
             line.setLayoutParams(lp2);
             line.setBackground(roundBg(CARD,BORDER,16));
             pad(line,12,10,12,10);
-            TextView ic=tv(it[0],17,false,TEXT);
+            TextView ic=tv(it[0],20,false,TEXT);
             ic.setGravity(Gravity.CENTER);
-            ic.setLayoutParams(lp(dp(42),dp(42)));
+            ic.setLayoutParams(lp(dp(46),dp(46)));
             ic.setBackground(roundBg(Color.parseColor(it[4]),0,999));
             line.addView(ic);
             gapH(line,12);
             LinearLayout mid=col();
-            mid.addView(tv(it[1],14.5f,true,TEXT));
-            mid.addView(tv(it[2],11.5f,false,MUTED));
+            mid.addView(tv(it[1],16,true,TEXT));
+            mid.addView(tv(it[2],12.5f,false,MUTED));
             line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
             final String dest=it[3];
             line.setOnClickListener(v->{
@@ -2115,7 +2119,7 @@ public class MainActivity extends Activity {
     }
     void screenReminders(LinearLayout root){
         LinearLayout c=card(root);
-        c.addView(tv("Reminders",15.5f,true,TEXT));
+        c.addView(tv("Reminders",17.5f,true,TEXT));
         gap(c,4);
         c.addView(tv(t("Reminder ফোনেই আসবে, internet লাগবে না।","Reminders arrive on your phone, no internet needed."),12,false,MUTED));
         boolean walkOn=sp().getBoolean("rem_walk_on",false);
@@ -2167,7 +2171,7 @@ public class MainActivity extends Activity {
     // ---------- PERMISSIONS ----------
     void screenPermissions(LinearLayout root){
         LinearLayout c=card(root);
-        c.addView(tv("Permissions",15.5f,true,TEXT));
+        c.addView(tv("Permissions",17.5f,true,TEXT));
         gap(c,6);
         boolean actOk=Build.VERSION.SDK_INT<29
                 ||checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION)==PackageManager.PERMISSION_GRANTED;
@@ -2205,10 +2209,14 @@ public class MainActivity extends Activity {
         LinearLayout line=row();
         LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(6); p.bottomMargin=dp(6);
         line.setLayoutParams(p);
-        line.addView(tv(icon,17,false,TEXT));
+        TextView tIcon=tv(icon,20,false,TEXT);
+        tIcon.setGravity(Gravity.CENTER);
+        tIcon.setLayoutParams(lp(dp(44),dp(44)));
+        tIcon.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,13));
+        line.addView(tIcon);
         gapH(line,10);
         LinearLayout mid=col();
-        mid.addView(tv(title,14,true,TEXT));
+        mid.addView(tv(title,15.5f,true,TEXT));
         mid.addView(tv(sub,11.5f,false,MUTED));
         mid.addView(tv(ok?t("✅ চালু আছে","✅ Granted"):t("❌ বন্ধ আছে","❌ Not granted"),
                 11.5f,true,ok?ACCENT2:Color.parseColor("#F87171")));
