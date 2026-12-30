@@ -41,6 +41,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -521,13 +523,100 @@ public class MainActivity extends Activity {
             return BitmapFactory.decodeStream(is,null,opt);
         }
     }
-    void pickProfilePhoto(){
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("image/*");
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                |Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        try{ startActivityForResult(i,47); }catch(Exception ignored){}
+    /**
+     * Open the system Gallery/Photos picker for a single image.
+     *
+     * ACTION_PICK_IMAGES is Android's Photo Picker: it shows the user's
+     * photos directly and needs no storage permission. It is built into
+     * Android 13+ and backported to some Android 11/12 phones, so try it
+     * whenever an activity can handle it. Only when it is unavailable do
+     * we fall back to ACTION_GET_CONTENT for images. ACTION_OPEN_DOCUMENT
+     * is deliberately not used here because it opens the file manager,
+     * where photos are hard to find (user request, 2026-12-30).
+     */
+    void launchPhotoPicker(int requestCode){
+        Intent picker=new Intent("android.provider.action.PICK_IMAGES");
+        picker.setType("image/*");
+        try{
+            if(picker.resolveActivity(getPackageManager())!=null){
+                startActivityForResult(picker,requestCode);
+                return;
+            }
+        }catch(Exception ignored){}
+        Intent fallback=new Intent(Intent.ACTION_GET_CONTENT);
+        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+        fallback.setType("image/*");
+        fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{
+            startActivityForResult(
+                    Intent.createChooser(fallback,
+                            t("ছবি বেছে নিন","Choose a photo")),
+                    requestCode);
+        }catch(Exception e){
+            Toast.makeText(this,t("ছবি বাছার কোনো অ্যাপ পাওয়া যায়নি।",
+                    "No app found for choosing a photo."),Toast.LENGTH_LONG).show();
+            if(requestCode==47) editPhotoPicking=false;
+            if(requestCode==45) pendingPhotoSessionId=0;
+        }
+    }
+    void pickProfilePhoto(){ launchPhotoPicker(47); }
+
+    /**
+     * Copy a picked image into this app's private storage and return a
+     * file:// Uri string for the copy. The Photo Picker grants only
+     * temporary read access, so storing the original Uri would break
+     * later; the copy keeps working with no storage permission and is
+     * not affected if the original photo is moved or deleted.
+     */
+    String copyPickedPhoto(Uri source,String prefix)throws Exception{
+        String mime=getContentResolver().getType(source);
+        if(mime!=null&&!mime.startsWith("image/"))
+            throw new Exception("not an image");
+        File dir=new File(getFilesDir(),"photos");
+        if(!dir.isDirectory()&&!dir.mkdirs())
+            throw new Exception("cannot create photo folder");
+        String ext=android.webkit.MimeTypeMap.getSingleton()
+                .getExtensionFromMimeType(mime==null?"":mime);
+        if(ext==null||ext.isEmpty()) ext="jpg";
+        String base=prefix+"_"+System.currentTimeMillis()+"_"
+                +Math.abs(new java.util.Random().nextInt());
+        File tmp=new File(dir,base+".part");
+        File out=new File(dir,base+"."+ext);
+        try{
+            long copied=0;
+            try(InputStream is=getContentResolver().openInputStream(source);
+                OutputStream os=new FileOutputStream(tmp)){
+                if(is==null) throw new Exception("cannot open photo");
+                byte[] buf=new byte[32768]; int n;
+                while((n=is.read(buf))>0){ os.write(buf,0,n); copied+=n; }
+            }
+            if(copied<=0) throw new Exception("empty photo");
+            BitmapFactory.Options bounds=new BitmapFactory.Options();
+            bounds.inJustDecodeBounds=true;
+            BitmapFactory.decodeFile(tmp.getAbsolutePath(),bounds);
+            if(bounds.outWidth<=0||bounds.outHeight<=0)
+                throw new Exception("not a readable image");
+            if(!tmp.renameTo(out)) throw new Exception("cannot save photo");
+            return Uri.fromFile(out).toString();
+        }catch(Exception e){
+            // Never leave a partial copy behind.
+            try{ if(tmp.exists()) tmp.delete(); }catch(Exception ignored){}
+            try{ if(out.exists()) out.delete(); }catch(Exception ignored){}
+            throw e;
+        }
+    }
+    /** Delete a photo copy owned by this app (never a user/gallery file). */
+    void deleteAppPhotoCopy(String uriString){
+        if(uriString==null||uriString.isEmpty()) return;
+        try{
+            Uri uri=Uri.parse(uriString);
+            if(!"file".equals(uri.getScheme())||uri.getPath()==null) return;
+            File photosDir=new File(getFilesDir(),"photos").getCanonicalFile();
+            File file=new File(uri.getPath()).getCanonicalFile();
+            if(file.getParentFile()!=null
+                    &&photosDir.equals(file.getParentFile())&&file.isFile())
+                file.delete();
+        }catch(Exception ignored){}
     }
     String initials(){
         String n=Prefs.name(this).trim();
@@ -3354,25 +3443,49 @@ public class MainActivity extends Activity {
                 Toast.makeText(this,t("Export সেভ হয়নি।","Export failed."),Toast.LENGTH_SHORT).show();
             }
         }else if(req==45){
+            long sessionId=pendingPhotoSessionId;
+            pendingPhotoSessionId=0;
+            String copied=null;
             try{
-                getContentResolver().takePersistableUriPermission(uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            }catch(Exception ignored){}
-            Db.get(this).updateSession(pendingPhotoSessionId,null,0,uri.toString(),null,0);
-            Toast.makeText(this,t("✅ ছবি যোগ হয়েছে।","✅ Photo attached."),Toast.LENGTH_SHORT).show();
+                copied=copyPickedPhoto(uri,"session");
+                Db.Session old=Db.get(this).sessionById(sessionId);
+                String oldPhoto=old==null?null:old.photoUri;
+                if(!Db.get(this).updateSession(sessionId,null,0,copied,null,0))
+                    throw new Exception("session not found");
+                if(oldPhoto!=null&&!oldPhoto.equals(copied))
+                    deleteAppPhotoCopy(oldPhoto);
+                Toast.makeText(this,t("✅ ছবি যোগ হয়েছে।","✅ Photo attached."),Toast.LENGTH_SHORT).show();
+            }catch(Exception e){
+                deleteAppPhotoCopy(copied);
+                Toast.makeText(this,t("ছবিটা যোগ করা যায়নি। আবার চেষ্টা করুন।",
+                        "That photo could not be attached. Please try again."),
+                        Toast.LENGTH_LONG).show();
+            }
             render();
         }else if(req==47){
+            String copied=null;
             try{
-                getContentResolver().takePersistableUriPermission(uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            }catch(Exception ignored){}
-            if(editPhotoPicking){
-                editPhotoPicking=false; editPhotoUri=uri.toString(); render();
-            }else{
-                sp().edit().putString("user_photo_uri",uri.toString()).apply();
-                Toast.makeText(this,t("✅ Profile ছবি বসানো হয়েছে।","✅ Profile photo set."),Toast.LENGTH_SHORT).show();
-                render();
+                copied=copyPickedPhoto(uri,"profile");
+                if(editPhotoPicking){
+                    editPhotoPicking=false;
+                    // Re-picking replaces the unsaved draft copy.
+                    if(editPhotoUri!=null&&!editPhotoUri.equals(copied))
+                        deleteAppPhotoCopy(editPhotoUri);
+                    editPhotoUri=copied;
+                }else{
+                    String oldPhoto=sp().getString("user_photo_uri","");
+                    sp().edit().putString("user_photo_uri",copied).apply();
+                    if(!oldPhoto.equals(copied)) deleteAppPhotoCopy(oldPhoto);
+                    Toast.makeText(this,t("✅ Profile ছবি বসানো হয়েছে।","✅ Profile photo set."),Toast.LENGTH_SHORT).show();
+                }
+            }catch(Exception e){
+                editPhotoPicking=false;
+                deleteAppPhotoCopy(copied);
+                Toast.makeText(this,t("ছবিটা বসানো যায়নি। আবার চেষ্টা করুন।",
+                        "That photo could not be set. Please try again."),
+                        Toast.LENGTH_LONG).show();
             }
+            render();
         }else if(req==48){
             sendBugEmail(uri);
         }else if(req==46){
@@ -4996,12 +5109,7 @@ public class MainActivity extends Activity {
                 }
                 else if(chosen.contains("ছবি")||chosen.contains("photo")){
                     pendingPhotoSessionId=ss.id;
-                    Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    i.addCategory(Intent.CATEGORY_OPENABLE);
-                    i.setType("image/*");
-                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            |Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                    startActivityForResult(i,45);
+                    launchPhotoPicker(45);
                 }
                 else if(chosen.contains("ঠিক")||chosen.contains("Fix")){
                     inputDialog(t("সময় (মিনিট)","Duration (minutes)"),
@@ -5021,7 +5129,9 @@ public class MainActivity extends Activity {
                         .setTitle(t("মুছে ফেলবেন?","Delete this?"))
                         .setMessage(t("এই Run-এর তথ্য আর ফিরে পাওয়া যাবে না।","This cannot be undone."))
                         .setPositiveButton(t("মুছে ফেলুন","Delete"),(d2,w2)->{
-                            Db.get(this).deleteSession(ss.id); render();
+                            if(Db.get(this).deleteSession(ss.id))
+                                deleteAppPhotoCopy(ss.photoUri);
+                            render();
                         })
                         .setNegativeButton(t("না","Cancel"),null)
                         .show();
@@ -5284,7 +5394,13 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
     boolean editDirty(){ return editInitial!=null&&!editSnapshot().equals(editInitial); }
-    void clearEditDraft(){ editDraft.clear(); editInitial=null; editPhotoUri=null; }
+    void clearEditDraft(){
+        // An unsaved picked photo is an app-storage copy; discarding the
+        // draft removes it. saveEditDetails nulls editPhotoUri first so
+        // the saved copy is kept.
+        deleteAppPhotoCopy(editPhotoUri);
+        editDraft.clear(); editInitial=null; editPhotoUri=null;
+    }
     EditText formField(LinearLayout parent,String label,String hint,String key,boolean numeric){
         parent.addView(tv(label,13.5f,true,MUTED));
         gap(parent,4);
@@ -5335,7 +5451,13 @@ public class MainActivity extends Activity {
         if(shownPhoto!=null&&!shownPhoto.isEmpty()){
             gap(photoBtns,7);
             Button rm=btn(t("ছবি সরিয়ে দিন","Remove photo"),false);
-            rm.setOnClickListener(v->{ editPhotoUri=""; render(); });
+            rm.setOnClickListener(v->{
+                // Removing an unsaved draft pick deletes its copy now;
+                // removing the saved photo only takes effect on Save.
+                if(editPhotoUri!=null&&!editPhotoUri.isEmpty())
+                    deleteAppPhotoCopy(editPhotoUri);
+                editPhotoUri=""; render();
+            });
             photoBtns.addView(rm,lpW());
         }
         photoRow.addView(photoBtns,new LinearLayout.LayoutParams(0,-2,1f));
@@ -5513,11 +5635,18 @@ public class MainActivity extends Activity {
         else{ ed.putFloat("weight",weight); ed.putBoolean("weight_set",true); }
         if(aS.isEmpty()) ed.remove("age"); else ed.putInt("age",age);
         ed.putString("sex",draftGet("sex"));
+        String oldPhoto=sp().getString("user_photo_uri","");
         if(editPhotoUri!=null){
             if(editPhotoUri.isEmpty()) ed.remove("user_photo_uri");
             else ed.putString("user_photo_uri",editPhotoUri);
         }
         ed.apply();
+        if(editPhotoUri!=null){
+            // Photo replaced/removed: drop the old app-storage copy, and
+            // keep the newly saved copy when clearEditDraft() runs below.
+            if(!oldPhoto.equals(editPhotoUri)) deleteAppPhotoCopy(oldPhoto);
+            editPhotoUri=null;
+        }
         if(gS.isEmpty()) sp().edit().remove("goal").putBoolean("goal_set",false).apply();
         else Prefs.setGoal(this,goal);
         // Saving via Edit Details reached from Setup completes Setup.
