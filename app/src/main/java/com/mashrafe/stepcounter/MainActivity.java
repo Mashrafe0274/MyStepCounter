@@ -1637,6 +1637,7 @@ public class MainActivity extends Activity {
         stats.setGravity(Gravity.CENTER);
         c.addView(stats);
 
+        healthCard(root);
         LinearLayout e=card(root);
         e.addView(tv(t("তথ্য বদলান","Edit Details"),17,true,TEXT));
         gap(e,8);
@@ -1691,7 +1692,6 @@ public class MainActivity extends Activity {
                         }).show();
                 }else pickProfilePhoto();
             });
-        healthCard(root);
         LinearLayout bk=card(root);
         bk.addView(tv(t("💾 Backup","💾 Backup"),16,true,TEXT));
         gap(bk,6);
@@ -1705,16 +1705,27 @@ public class MainActivity extends Activity {
 
     // ---------- SEARCH ----------
     // ---------- HEALTH (BMI / BMR) ----------
+    int bmiCatIndex(double bmi){ return bmi<18.5?0:bmi<25?1:bmi<30?2:3; }
     void healthCard(LinearLayout root){
         LinearLayout c=card(root);
         c.addView(tv(t("❤️ স্বাস্থ্য (BMI ও BMR)","❤️ Health (BMI & BMR)"),17,true,TEXT));
         gap(c,6);
         float h=Prefs.heightCm(this), w=Prefs.weightKg(this);
         int age=sp().getInt("age",0);
-        if(!sp().getBoolean("height_set",false)||!sp().getBoolean("weight_set",false)){
-            c.addView(tv(t("BMI ও BMR দেখতে উপরে আপনার আসল Height আর Weight বসান।",
-                    "Enter your real Height and Weight above to see BMI and BMR."),13,true,TEXT));
+        boolean hSet=sp().getBoolean("height_set",false), wSet=sp().getBoolean("weight_set",false);
+        String sex0=sp().getString("sex","");
+        if(!hSet||!wSet){
+            c.addView(tv(t("BMI চার্ট দেখতে এই তথ্যগুলো বসান:","To see your BMI chart, fill in:"),13,true,TEXT));
+            gap(c,6);
+            c.addView(tv((hSet?"✅ ":"⬜ ")+"Height"+(hSet?"":" — "+t("বসানো হয়নি","not set")),13,false,hSet?MUTED:TEXT));
+            c.addView(tv((wSet?"✅ ":"⬜ ")+"Weight"+(wSet?"":" — "+t("বসানো হয়নি","not set")),13,false,wSet?MUTED:TEXT));
+            c.addView(tv((age>0?"✅ ":"⬜ ")+t("বয়স (Age)","Age")+(age>0?"":" — "+t("BMR-এর জন্য বসানো হয়নি","not set, needed for BMR")),13,false,age>0?MUTED:TEXT));
+            c.addView(tv((!sex0.isEmpty()?"✅ ":"⬜ ")+t("লিঙ্গ (Sex)","Sex")+(sex0.isEmpty()?" — "+t("BMR-এর জন্য বসানো হয়নি","not set, needed for BMR"):""),13,false,!sex0.isEmpty()?MUTED:TEXT));
             gap(c,10);
+            Button fill=btn(t("✏️ তথ্য বসান","✏️ Fill in details"),true);
+            fill.setOnClickListener(v->go("editdetails"));
+            c.addView(fill,lpW());
+            gap(c,8);
             Button wl2=btn(t("⚖️ ওজনের হিসাব (Weight Log)","⚖️ Weight Log"),false);
             wl2.setOnClickListener(v->go("weightlog"));
             c.addView(wl2,lpW());
@@ -1755,13 +1766,28 @@ public class MainActivity extends Activity {
         TextView l30=tv("30",10,false,MUTED); l30.setGravity(Gravity.END);
         scaleLabs.addView(l30,new LinearLayout.LayoutParams(0,-2,1f));
         c.addView(scaleLabs);
+        LinearLayout catLabs=row();
+        String[] cats={t("কম","Under"),t("স্বাভাবিক","Normal"),t("বেশি","Over"),t("স্থূলতা","Obese")};
+        float[] catW={4.5f,6.5f,5f,10f};
+        for(int i=0;i<4;i++){
+            TextView cl=tv(cats[i],10.5f,bmiCatIndex(bmi)==i,bmiCatIndex(bmi)==i?ACCENT2:MUTED);
+            cl.setGravity(Gravity.CENTER);
+            catLabs.addView(cl,new LinearLayout.LayoutParams(0,-2,catW[i]));
+        }
+        c.addView(catLabs);
         gap(c,6);
         c.addView(tv(t("BMI মানে Height অনুযায়ী ওজন ঠিক আছে কিনা তার একটা ধারণা।",
                 "BMI gives an idea whether weight fits your height."),12,false,MUTED));
         gap(c,10);
         if(age<=0||sex.isEmpty()){
-            c.addView(tv(t("BMR জানতে উপরে বয়স (Age) আর লিঙ্গ (Sex) বসান।",
-                    "Add Age and Sex above to see your BMR."),13,true,TEXT));
+            c.addView(tv(t("BMR ও প্রতিদিনের ক্যালোরি (TDEE) দেখতে বসান:","To see BMR & daily calories (TDEE), fill in:"),13,true,TEXT));
+            gap(c,6);
+            if(age<=0) c.addView(tv("⬜ "+t("বয়স (Age) — বসানো হয়নি","Age — not set"),13,false,TEXT));
+            if(sex.isEmpty()) c.addView(tv("⬜ "+t("লিঙ্গ (Sex) — বসানো হয়নি","Sex — not set"),13,false,TEXT));
+            gap(c,10);
+            Button fill2=btn(t("✏️ তথ্য বসান","✏️ Fill in details"),true);
+            fill2.setOnClickListener(v->go("editdetails"));
+            c.addView(fill2,lpW());
         }else{
             double bmr=10*w+6.25*h-5*age+(sex.equals("male")?5:-161);
             c.addView(tv("BMR: "+Math.round(bmr)+" kcal/"+t("দিন","day"),16,true,ACCENT2));
@@ -1934,7 +1960,7 @@ public class MainActivity extends Activity {
             {"metric","🏃","Running",fmtInt(today.run)+" Steps • "+Prefs.formatDistance(this,today.run),
              "running দৌড় run সময় দূরত্ব pace","running",""},
             {"screen","❤️","BMI / BMR",t("স্বাস্থ্য: BMI, BMR, TDEE","Health: BMI, BMR, TDEE"),
-             "bmi bmr tdee স্বাস্থ্য health ওজন weight age বয়স","profile",""},
+             "bmi bmr tdee স্বাস্থ্য health ওজন weight age বয়স chart চার্ট গ্রাফ","profile",""},
             {"screen","⚖️",t("ওজনের হিসাব","Weight Log"),t("ওজনের গ্রাফ","Weight graph"),
              "weight log ওজন গ্রাফ","weightlog",""},
             {"screen","🏃","Running / Run Settings",t("Target, Interval, Voice, GPS","Targets, intervals, voice, GPS"),
@@ -3138,6 +3164,7 @@ public class MainActivity extends Activity {
             {"👣","My Step Day Count",t("কত দিন ধরে হাঁটছেন","How many active days"),"daycount","#14B8A6"},
             {"⏰","Reminders",t("সময়মতো মনে করিয়ে দেবে","Timely nudges to walk"),"reminders","#F97316"},
             {"👤","Profile",t("নাম, Height, Weight","Name, height, weight"),"profile","#8B5CF6"},
+            {"❤️",t("স্বাস্থ্য (BMI ও BMR)","Health (BMI & BMR)"),t("BMI চার্ট, BMR ও ক্যালোরি","BMI chart, BMR & calories"),"profile","#EF4444"},
             {"🔐","Permissions",t("কী কী অনুমতি চালু আছে","Which permissions are on"),"permissions","#EC4899"},
             {"❓","Help",t("প্রশ্নের উত্তর এখানে","Answers to common questions"),"help","#06B6D4"},
             {"⚙️","Settings",t("ভাষা, থিম, Design","Language, theme, design"),"settings","#64748B"},
@@ -5047,7 +5074,9 @@ public class MainActivity extends Activity {
         else Prefs.setGoal(this,goal);
         StepWidget.updateAll(this);
         Toast.makeText(this,t("✅ সব তথ্য Save হয়েছে।","✅ All details saved."),Toast.LENGTH_SHORT).show();
-        leaveEditDetails();
+        clearEditDraft();
+        stack.clear();
+        screen="profile"; param=""; pendingScroll=0; pendingAnim=true; render();
     }
     void screenSetup(LinearLayout root){
         LinearLayout c=card(root);
