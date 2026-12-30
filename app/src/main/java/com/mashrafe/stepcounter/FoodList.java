@@ -23,65 +23,193 @@ import java.util.Locale;
  */
 public class FoodList {
 
-    static String foodEmoji(String[] f){
-        String bn=f[1];
-        if(bn.contains("ডিম")) return "🥚";
-        if(bn.contains("আম")&&!bn.contains("আমড়া")) return "🥭";
-        if(bn.contains("কলা")) return "🍌";
-        if(bn.contains("আপেল")) return "🍎";
-        if(bn.contains("কমলা")||bn.contains("মাল্টা")) return "🍊";
-        if(bn.contains("লেবু")||bn.contains("জাম্বুরা")) return "🍋";
-        if(bn.contains("আনারস")) return "🍍";
-        if(bn.contains("তরমুজ")||bn.contains("বাঙ্গি")) return "🍉";
-        if(bn.contains("আঙুর")) return "🍇";
-        if(bn.contains("স্ট্রবেরি")) return "🍓";
-        if(bn.contains("নারকেল")||bn.contains("ডাব")) return "🥥";
-        if(bn.contains("চিংড়ি")) return "🦐";
-        if(bn.contains("কাঁকড়া")) return "🦀";
-        if(bn.contains("মুরগি")||bn.contains("চিকেন")||bn.contains("গ্রিল")) return "🍗";
-        if(bn.contains("গরু")||bn.contains("ভুঁড়ি")||bn.contains("কলিজা")) return "🥩";
-        if(bn.contains("চা")) return "🍵";
-        if(bn.contains("কফি")) return "☕";
-        if(bn.contains("দুধ")||bn.contains("লাচ্ছি")||bn.contains("ঘোল")
-            ||bn.contains("বোরহানি")) return "🥛";
-        if(bn.contains("বার্গার")) return "🍔";
-        if(bn.contains("পিৎজা")) return "🍕";
-        if(bn.contains("ফ্রেঞ্চ ফ্রাই")) return "🍟";
-        if(bn.contains("কেক")||bn.contains("পেস্ট্রি")) return "🍰";
-        if(bn.contains("আইসক্রিম")||bn.contains("কুলফি")) return "🍦";
-        if(bn.contains("চকলেট")) return "🍫";
-        if(bn.contains("মধু")) return "🍯";
-        if(bn.contains("পানি")) return "💧";
-        if(bn.contains("জুস")||bn.contains("শরবত")||bn.contains("স্মুদি")) return "🧃";
-        if(bn.contains("ড্রিংক")) return "🥤";
-        if(bn.contains("আলু")||bn.contains("চিপস")) return "🥔";
-        if(bn.contains("টমেটো")) return "🍅";
-        if(bn.contains("গাজর")) return "🥕";
-        if(bn.contains("বেগুন")) return "🍆";
-        if(bn.contains("ভুট্টা")||bn.contains("পপকর্ন")) return "🌽";
-        if(bn.contains("শাক")) return "🥬";
-        if(bn.contains("মাশরুম")) return "🍄";
-        if(bn.contains("মরিচ")) return "🌶️";
-        if(bn.contains("পেঁয়াজ")&&f[0].equals("veg")) return "🧅";
-        if(bn.contains("রসুন")) return "🧄";
-        if(bn.contains("বাদাম")) return "🥜";
-        if(bn.contains("ভাত")||bn.contains("খিচুড়ি")||bn.contains("পোলাও")
-            ||bn.contains("বিরিয়ানি")||bn.contains("তেহারি")||bn.contains("মুড়ি")
-            ||bn.contains("চিড়া")) return "🍚";
-        if(bn.contains("নুডলস")||bn.contains("পাস্তা")) return "🍜";
-        if(bn.contains("রুটি")||bn.contains("পরোটা")||bn.contains("লুচি")
-            ||bn.contains("পাউরুটি")||bn.contains("বাকরখানি")) return "🫓";
-        if(bn.contains("রসগোল্লা")||bn.contains("জিলাপি")||bn.contains("চমচম")
-            ||bn.contains("সন্দেশ")||bn.contains("রসমালাই")||bn.contains("গুলাব"))
-            return "🍬";
-        if(bn.contains("পিঠা")||bn.contains("নাড়ু")||bn.contains("মোয়া")) return "🍡";
-        if(bn.contains("বিস্কুট")||bn.contains("কুকিজ")) return "🍪";
-        if(bn.contains("ডোনাট")) return "🍩";
-        if(bn.contains("স্যুপ")) return "🍲";
-        if(bn.contains("স্যান্ডউইচ")) return "🥪";
-        if(bn.contains("মোমো")) return "🥟";
-        return FoodData.catEmoji(f[0]);
+    // Thumbnail emoji per food (user request 2026-12-30: picture must
+    // match the food; no AI images). Category-first matching avoids
+    // substring traps (চানাচুর is not tea, পানিফল is not water).
+    // Where no accurate emoji exists, a category-correct neutral tile
+    // is used rather than a wrong food picture.
+    static boolean has(String bn,String... keys){
+        for(String k:keys) if(bn.contains(k)) return true;
+        return false;
     }
+    static String foodEmoji(String[] f){
+        String bn=f[1], cat=f[0];
+        switch(cat){
+        case "fish":
+            if(has(bn,"চিংড়ি")) return "🦐";
+            if(has(bn,"কাঁকড়া")) return "🦀";
+            if(has(bn,"স্কুইড","কাটলফিশ","কালামারি")) return "🦑";
+            if(has(bn,"ঝিনুক","শুক্তি")) return "🦪";
+            if(has(bn,"শামুক","গুগলি")) return "🐚";
+            if(has(bn,"হাঙর")) return "🦈";
+            if(has(bn,"ডিম")) return "🥚";
+            return "🐟";
+        case "meat":
+            if(has(bn,"ডিম","পোচ","অমলেট","কুসুম")) return "🥚";
+            if(has(bn,"কাবাব","শিক","শাশলিক")) return "🍢";
+            if(has(bn,"সসেজ")) return "🌭";
+            if(has(bn,"হাঁস")) return "🦆";
+            if(has(bn,"মুরগি","চিকেন","কক","লেয়ার","ফাউমি","আসিল","টার্কি",
+                    "কবুতর","কোয়েল","খরগোশ","উইংস","ললিপপ","টিক্কা",
+                    "তন্দুরি","রোস্ট","গ্রিল")) return "🍗";
+            return "🥩";
+        case "fruit":
+            if(has(bn,"আমড়া","আমলকী")) return "🫒";
+            if(has(bn,"আম")) return "🥭";
+            if(has(bn,"কলা")) return "🍌";
+            if(has(bn,"আপেল কুল","বাউ কুল","নারকেলি কুল","বরই","কুল"))
+                return "🫒";
+            if(has(bn,"আপেল")) return "🍎";
+            if(has(bn,"কমলা","মাল্টা","মৌসুম্বি","কিন্নু","ম্যান্ডারিন",
+                    "গ্রেপফ্রুট")) return "🍊";
+            if(has(bn,"লেবু","সাতকরা","কুমকোয়াট")) return "🍋";
+            if(has(bn,"আনারস")) return "🍍";
+            if(has(bn,"তরমুজ","বাঙ্গি","হানিডিউ","ক্যান্টালুপ","শাম্মাম",
+                    "ফুটি")) return "🍉";
+            if(has(bn,"আঙুর","কিশমিশ","মুনাক্কা")) return "🍇";
+            if(has(bn,"স্ট্রবেরি")) return "🍓";
+            if(has(bn,"ব্লুবেরি")) return "🫐";
+            if(has(bn,"চেরি")) return "🍒";
+            if(has(bn,"পিচ","নেকটারিন","আলুবোখারা","প্লাম")) return "🍑";
+            if(has(bn,"নাশপাতি","বাবুগোশা")) return "🍐";
+            if(has(bn,"নারকেল","ডাব")) return "🥥";
+            if(has(bn,"কিউই")) return "🥝";
+            if(has(bn,"অ্যাভোকাডো")) return "🥑";
+            if(has(bn,"পেঁপে")) return "🍈";
+            if(has(bn,"কাঁঠাল")) return "🍈";
+            if(has(bn,"খেজুর")) return "🌴";
+            if(has(bn,"লিচু","রাম্বুটান","লটকন","আঁশফল")) return "🍒";
+            if(has(bn,"ড্রাগন")) return "🐉";
+            if(has(bn,"জলপাই","জয়তুন")) return "🫒";
+            return "🍎";
+        case "veg":
+            if(has(bn,"ভর্তা","চাটনি","কাসুন্দি")) return "🥣";
+            if(has(bn,"তরকারি","ঝোল","চচ্চড়ি","লাবড়া","শুক্তো","ডালনা"))
+                return "🍲";
+            if(has(bn,"শাক","পাতা","থানকুনি","হেলেঞ্চা","গিমা","বথুয়া",
+                    "নটে","কলমি","পুঁই","লতি","মোচা","থোড়","শাপলা",
+                    "শালুক","ঢেঁকি","ব্রাহ্মী","কুলেখাড়া","শুষনি","মালঞ্চ",
+                    "আমরুল","গাঁদাল","তুলসী","পুদিনা","ধনে")) return "🥬";
+            if(has(bn,"আলু","ওল","কচু","শিমুল আলু","আরারুট")) return "🥔";
+            if(has(bn,"বেগুন")) return "🍆";
+            if(has(bn,"টমেটো")) return "🍅";
+            if(has(bn,"গাজর")) return "🥕";
+            if(has(bn,"ভুট্টা","বেবি কর্ন")) return "🌽";
+            if(has(bn,"ক্যাপসিকাম")) return "🫑";
+            if(has(bn,"মরিচ","চুই","হলুদ","জিরা","কালোজিরা","মৌরি",
+                    "মেথি দানা","সরিষা","পোস্ত","রাঁধুনি","জোয়ান",
+                    "পাঁচফোড়ন","গরম মসলা","এলাচ","দারুচিনি","লবঙ্গ",
+                    "জায়ফল","জয়ত্রী","গোলমরিচ","হিং","সুপারি","তেজপাতা"))
+                return "🌶️";
+            if(has(bn,"শসা","ক্ষীরা","ঝিঙা","চিচিঙ্গা","ধুন্দুল","পটল",
+                    "কাঁকরোল","উচ্ছে","করলা","ঢেঁড়স")) return "🥒";
+            if(has(bn,"ফুলকপি","বাঁধাকপি","ব্রকলি")) return "🥦";
+            if(has(bn,"মাশরুম")) return "🍄";
+            if(has(bn,"পেঁয়াজ")) return "🧅";
+            if(has(bn,"রসুন")) return "🧄";
+            if(has(bn,"আদা")) return "🫚";
+            if(has(bn,"মটর","সিম","বরবটি","ছোলা","এডামামে","বিচি"))
+                return "🫛";
+            if(has(bn,"কুমড়া","লাউ","চালকুমড়া","স্কোয়াশ","জুকিনি"))
+                return "🎃";
+            if(has(bn,"সাতকরা","লেবু")) return "🍋";
+            if(has(bn,"টোফু","সয়া")) return "🧈";
+            if(has(bn,"ভাজি","ভাজা")) return "🍳";
+            return "🥬";
+        case "grain":
+            if(has(bn,"নুডলস","রামেন","চাউমিন","উদোন","সোবা")) return "🍜";
+            if(has(bn,"পাস্তা","স্প্যাগেটি","ম্যাকারনি","পেনে","ফুসিলি",
+                    "লাজানিয়া","ফেটুচিনি")) return "🍝";
+            if(has(bn,"ক্রোয়াসাঁ")) return "🥐";
+            if(has(bn,"পাউরুটি","ব্রেড","বান","বাগেল","মাফিন","টোস্ট"))
+                return "🍞";
+            if(has(bn,"রুটি","পরোটা","লুচি","নান","বাকরখানি","পিটা",
+                    "টরটিলা","শিরমাল","তাফতান")) return "🫓";
+            if(has(bn,"ওটস","ওটমিল","কর্নফ্লেক্স","মিউসলি","গ্রানোলা",
+                    "সুজি","ডালিয়া","সাবুদানা","সাগু","উপমা","হালুয়া"))
+                return "🥣";
+            if(has(bn,"ভুট্টা","সুইট কর্ন")) return "🌽";
+            if(has(bn,"আটা","ময়দা","গুঁড়া")) return "🌾";
+            return "🍚";
+        case "dal":
+            if(has(bn,"আখরোট","হ্যাজেল","পেকান","চেস্টনাট","চিলগোজা"))
+                return "🌰";
+            if(has(bn,"বাদাম","পেস্তা","মাখনা","বীজ","তিল","চিয়া","তিসি"))
+                return "🥜";
+            if(has(bn,"টোফু","সয়া")) return "🧈";
+            if(has(bn,"বেসন","ছাতু","বড়ি")) return "🥣";
+            return "🫘";
+        case "dairy":
+            if(has(bn,"আইসক্রিম","কুলফি")) return "🍦";
+            if(has(bn,"পুডিং","কাস্টার্ড","রাবড়ি")) return "🍮";
+            if(has(bn,"পনির","চিজ")) return "🧀";
+            if(has(bn,"মাখন","বাটার","ঘি","ক্রিম","মালাই","সর"))
+                return "🧈";
+            if(has(bn,"দই")) return "🥣";
+            return "🥛";
+        case "snack":
+            if(has(bn,"বার্গার")) return "🍔";
+            if(has(bn,"পিৎজা")) return "🍕";
+            if(has(bn,"স্যান্ডউইচ")) return "🥪";
+            if(has(bn,"হট ডগ","সসেজ")) return "🌭";
+            if(has(bn,"টাকোস")) return "🌮";
+            if(has(bn,"বুরিটো","রোল","শর্মা","কেসাডিলা")) return "🌯";
+            if(has(bn,"মোমো","ডিম সাম","ওনটন","সিঙ্গাড়া","সমুচা","পুরি",
+                    "প্যাটিস")) return "🥟";
+            if(has(bn,"সুশি")) return "🍣";
+            if(has(bn,"ফ্রাই","ওয়েজেস","হ্যাশ","চিপস")) return "🍟";
+            if(has(bn,"পপকর্ন")) return "🍿";
+            if(has(bn,"কাবাব","শিক")) return "🍢";
+            if(has(bn,"স্যুপ","হালিম","নেহারি")) return "🍲";
+            if(has(bn,"চটপটি","ঘুগনি","ছোলা","ডাবলি","দম","ফুচকা",
+                    "পানি পুরি","ভেলপুরি","সেভ পুরি","ঝালমুড়ি"))
+                return "🥣";
+            if(has(bn,"উইংস","স্ট্রিপস","ফ্রাইড চিকেন","পপকর্ন চিকেন"))
+                return "🍗";
+            if(has(bn,"স্টেক","মিটবল","কালাভুনা","মেজবানি","চুইঝাল",
+                    "সাতকরা দিয়ে")) return "🥩";
+            if(has(bn,"বাদাম")) return "🥜";
+            if(has(bn,"চপ","কাটলেট","বড়া","পাকোড়া","বেগুনি","পেঁয়াজু",
+                    "টিক্কি","ফালাফেল","বল","নিমকি","চানাচুর","পাপড়",
+                    "ঝুরি","নাচোস","বিস্কুট","ক্র্যাকার","রিংস","ক্যালামারি"))
+                return "🧆";
+            return "🥟";
+        case "sweet":
+            if(has(bn,"পিঠা","পুলি","নকশি","মালপোয়া","পাকন","ঝিনুক",
+                    "বিবিখানা","চুসি","চাকলি","আন্দোসা","ফুলঝুরি",
+                    "পাটিসাপটা","নাড়ু","মোয়া","খাজা","ম্যারা","পোয়া",
+                    "কুলি","গোকুল","সাজের","খোলাজালি","বড়া"))
+                return "🍡";
+            if(has(bn,"ক্রোয়াসাঁ")) return "🥐";
+            if(has(bn,"প্যানকেক")) return "🥞";
+            if(has(bn,"ওয়াফল")) return "🧇";
+            if(has(bn,"কেক","পেস্ট্রি","চিজকেক","ড্যানিশ","রোল")) return "🍰";
+            if(has(bn,"মাফিন","কাপকেক")) return "🧁";
+            if(has(bn,"ডোনাট","জিলাপি")) return "🍩";
+            if(has(bn,"বিস্কুট","কুকিজ")) return "🍪";
+            if(has(bn,"চকলেট","ব্রাউনি")) return "🍫";
+            if(has(bn,"আইসক্রিম","কুলফি")) return "🍦";
+            if(has(bn,"হালুয়া","পায়েস","ফিরনি","সেমাই","পুডিং","রাবড়ি",
+                    "মধুভাত")) return "🍮";
+            if(has(bn,"মধু","গুড়","চিনি")) return "🍯";
+            return "🍬";
+        case "drink":
+            if(has(bn,"চা")) return "🍵";
+            if(has(bn,"কফি","এসপ্রেসো","আমেরিকানো","লাটে","ক্যাপুচিনো",
+                    "মোচা","হট চকলেট")) return "☕";
+            if(has(bn,"ডাবের পানি","নারকেল")) return "🥥";
+            if(has(bn,"পানি")) return "💧";
+            if(has(bn,"সফট","কোলা","সোডা","এনার্জি","স্পোর্টস"))
+                return "🥤";
+            if(has(bn,"মিল্কশেক","স্মুদি","লাচ্ছি","ঘোল","বোরহানি"))
+                return "🧋";
+            if(has(bn,"দুধ")) return "🥛";
+            return "🧃";
+        default:
+            return FoodData.catEmoji(cat);
+        }
+    }
+
 
     static void screenFoodList(MainActivity a,LinearLayout root){
         LinearLayout c=a.card(root);
@@ -318,8 +446,18 @@ public class FoodList {
             detailRow(a,c,a.t("ফ্যাট (পরিবেশন)","Fat (serving)"),
                 HealthFeatures.num(a,f[10])+" g");
         a.gap(c,8);
-        c.addView(a.tv(a.t("মানগুলো আনুমানিক — রান্না ও পরিবেশন অনুযায়ী কম-বেশি হতে পারে। Source: USDA FoodData Central ও সাধারণ পুষ্টি তালিকা।",
-            "Values are approximate — cooking and serving sizes vary. Source: USDA FoodData Central and standard nutrition tables."),
+        // Per-category source (user request 2026-12-30): natural foods
+        // follow the Bangladesh Food Composition Table (INFS, University
+        // of Dhaka) and USDA FoodData Central; prepared dishes follow
+        // USDA / standard South-Asian nutrition tables.
+        boolean natural=f[0].equals("veg")||f[0].equals("fruit")
+            ||f[0].equals("fish")||f[0].equals("dal");
+        c.addView(a.tv(a.t(natural
+                ?"মানগুলো আনুমানিক — রান্না ও পরিবেশন অনুযায়ী কম-বেশি হতে পারে।\nSource: Bangladesh Food Composition Table (INFS, ঢাকা বিশ্ববিদ্যালয়) ও USDA FoodData Central।"
+                :"মানগুলো আনুমানিক — রান্না ও পরিবেশন অনুযায়ী কম-বেশি হতে পারে।\nSource: USDA FoodData Central ও সাধারণ দক্ষিণ-এশীয় পুষ্টি তালিকা।",
+            natural
+                ?"Values are approximate — cooking and serving sizes vary.\nSource: Bangladesh Food Composition Table (INFS, University of Dhaka) and USDA FoodData Central."
+                :"Values are approximate — cooking and serving sizes vary.\nSource: USDA FoodData Central and standard South-Asian nutrition tables."),
             11.5f,false,a.MUTED));
         a.gap(c,12);
         final String[] food=f;
