@@ -22,6 +22,23 @@ public class Prefs {
     /** stride in metres from height (walking stride ~0.414*height) */
     public static double strideM(Context c){ return heightCm(c)/100.0*0.414; }
     public static double distanceKm(Context c,int steps){ return steps*strideM(c)/1000.0; }
+    public static boolean mile(Context c){ return "mile".equals(sp(c).getString("distunit","km")); }
+    public static double distanceM(Context c,long steps){ return steps*strideM(c); }
+    /** User rule: Km mode -> below 1000 m show meters ("45 m","800 m"),
+        at/above 1 km show km with decimals ("1.25 km").
+        Mile mode -> below 0.1 mile show meters, else miles with decimals. */
+    public static String formatDistanceM(Context c,double meters){
+        if(mile(c)){
+            double miles=meters/1609.344;
+            if(miles<0.1) return Math.round(meters)+" m";
+            return String.format(java.util.Locale.US,"%.2f mile",miles);
+        }
+        if(meters<1000) return Math.round(meters)+" m";
+        return String.format(java.util.Locale.US,"%.2f km",meters/1000.0);
+    }
+    public static String formatDistance(Context c,long steps){
+        return formatDistanceM(c,distanceM(c,steps));
+    }
     /** kcal approx: 0.75 kcal per kg per km walking */
     public static double calories(Context c,int steps){ return distanceKm(c,steps)*weightKg(c)*0.75; }
 }

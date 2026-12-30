@@ -19,6 +19,7 @@ public class StepWidget extends AppWidgetProvider {
         RemoteViews rv=new RemoteViews(c.getPackageName(),R.layout.widget_steps);
         rv.setTextViewText(R.id.widget_steps,steps+" Steps");
         rv.setTextViewText(R.id.widget_goal,"Goal: "+goal+" • "+pct+"%");
+        rv.setTextViewText(R.id.widget_distance,"📍 "+Prefs.formatDistance(c,steps));
         rv.setProgressBar(R.id.widget_progress,100,pct,false);
         Intent i=new Intent(c,MainActivity.class);
         rv.setOnClickPendingIntent(R.id.widget_root,

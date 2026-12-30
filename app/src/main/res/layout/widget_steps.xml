@@ -15,6 +15,9 @@
     <TextView android:id="@+id/widget_goal"
         android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:text="Goal: 10000" android:textColor="#B7D8C2" android:textSize="12sp"/>
+    <TextView android:id="@+id/widget_distance"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="0 m" android:textColor="#B7D8C2" android:textSize="12sp"/>
     <ProgressBar android:id="@+id/widget_progress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent" android:layout_height="8dp"

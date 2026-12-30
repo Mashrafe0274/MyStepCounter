@@ -27,14 +27,17 @@ public class Db extends SQLiteOpenHelper {
         if(inst==null) inst=new Db(c.getApplicationContext());
         return inst;
     }
-    private Db(Context c){ super(c,"steps.db",null,1); }
+    private Db(Context c){ super(c,"steps.db",null,2); }
 
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE days(date TEXT PRIMARY KEY, steps INTEGER, walk INTEGER, run INTEGER, active INTEGER)");
         db.execSQL("CREATE TABLE hours(date TEXT, hour INTEGER, steps INTEGER, PRIMARY KEY(date,hour))");
         db.execSQL("CREATE TABLE notifs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, title TEXT, body TEXT, seen INTEGER)");
+        db.execSQL("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ts INTEGER, duration_sec INTEGER, steps INTEGER, distance_m REAL)");
     }
-    @Override public void onUpgrade(SQLiteDatabase db,int o,int n){}
+    @Override public void onUpgrade(SQLiteDatabase db,int o,int n){
+        if(o<2) db.execSQL("CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ts INTEGER, duration_sec INTEGER, steps INTEGER, distance_m REAL)");
+    }
 
     public static String today(){ return fmt(new Date()); }
     public static String fmt(Date d){ return new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(d); }
@@ -121,6 +124,25 @@ public class Db extends SQLiteOpenHelper {
             hv.put("date",d.date); hv.put("hour",h); hv.put("steps",hours[h]);
             getWritableDatabase().insertWithOnConflict("hours",null,hv,SQLiteDatabase.CONFLICT_REPLACE);
         }
+    }
+    public static class Session{
+        public long id,ts; public String kind; public int durationSec,steps; public double distanceM;
+    }
+    public synchronized void addSession(String kind,long ts,int durationSec,int steps,double distanceM){
+        ContentValues v=new ContentValues();
+        v.put("kind",kind); v.put("ts",ts); v.put("duration_sec",durationSec);
+        v.put("steps",steps); v.put("distance_m",distanceM);
+        getWritableDatabase().insert("sessions",null,v);
+    }
+    public synchronized List<Session> sessions(String kind){
+        List<Session> out=new ArrayList<>();
+        Cursor cur=getReadableDatabase().rawQuery(
+            "SELECT id,ts,duration_sec,steps,distance_m FROM sessions WHERE kind=? ORDER BY ts DESC LIMIT 50",
+            new String[]{kind});
+        while(cur.moveToNext()){ Session ss=new Session(); ss.id=cur.getLong(0); ss.ts=cur.getLong(1);
+            ss.durationSec=cur.getInt(2); ss.steps=cur.getInt(3); ss.distanceM=cur.getDouble(4);
+            ss.kind=kind; out.add(ss); }
+        cur.close(); return out;
     }
     public synchronized void addNotif(String title,String body){
         ContentValues v=new ContentValues();
