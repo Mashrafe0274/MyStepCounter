@@ -5,7 +5,7 @@
     android:versionName="1.5">
 
     <!-- Step counting + all data are fully offline.
-         INTERNET is used ONLY for the optional GitHub update check. -->
+         INTERNET is used ONLY for update check, weather and map tiles (opt-in). -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -19,6 +19,9 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+    <!-- Only for the immediate-stop fallback when neither health nor
+         location FGS prerequisites are met (see StepService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
 
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false"/>
     <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false"/>
@@ -28,13 +31,15 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:supportsRtl="true">
 
         <activity android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|keyboardHidden"/>
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|fontScale|density|layoutDirection|locale|smallestScreenSize|screenLayout"/>
 
         <!-- Launcher icon variants (Settings > Design > App Icon) -->
         <activity-alias android:name=".IconGreen"
@@ -73,21 +78,41 @@
             android:exported="false"
             android:grantUriPermissions="true"/>
 
+        <!-- Types actually used are passed explicitly at startForeground
+             time, matched to granted permissions/work (health for step
+             counting, location only during a GPS session, specialUse
+             only to stop immediately when prerequisites are missing).
+             Starting with the manifest default would crash on
+             Android 14+ without location permission. -->
         <service android:name=".StepService"
             android:exported="false"
-            android:foregroundServiceType="health|location"/>
+            android:foregroundServiceType="health|location|specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Immediate stop only: started while step-counting permission is missing, posts no ongoing work and stops at once."/>
+        </service>
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
                 <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <!-- Restart counting after an app update. -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <!-- Re-arm wall-clock reminders after clock changes. -->
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
+                <action android:name="android.intent.action.DATE_CHANGED"/>
             </intent-filter>
         </receiver>
 
         <receiver android:name=".Reminders" android:exported="false"/>
         <receiver android:name=".RunActionReceiver" android:exported="false"/>
         <receiver android:name=".UpdateAlarmReceiver" android:exported="false"/>
-        <receiver android:name=".AutoBackupReceiver" android:exported="false"/>
+        <receiver android:name=".AutoBackupReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
         <receiver android:name=".InstallReceiver" android:exported="false"/>
 
         <receiver android:name=".StepWidget" android:exported="true">

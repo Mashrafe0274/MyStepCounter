@@ -47,22 +47,32 @@ public class Reminders extends BroadcastReceiver {
         CHANNEL_BLOCKED        // user set the alerts channel to "none"
     }
 
+    // Safe reads: a backup restore with wrong-typed values must not
+    // crash scheduling (ClassCastException from SharedPreferences).
+    private static boolean sBool(Context c,String k,boolean def){
+        try{ return Prefs.sp(c).getBoolean(k,def); }
+        catch(Exception e){ return def; }
+    }
+    private static int sInt(Context c,String k,int def){
+        try{ return Prefs.sp(c).getInt(k,def); }
+        catch(Exception e){ return def; }
+    }
     public static boolean isOn(Context c,String kind){
         if("goal".equals(kind))
-            return Prefs.sp(c).getBoolean("rem_goal_on",GOAL_DEFAULT_ON);
+            return sBool(c,"rem_goal_on",GOAL_DEFAULT_ON);
         if("run".equals(kind))
-            return Prefs.sp(c).getBoolean("rem_run_on",RUN_DEFAULT_ON);
-        return Prefs.sp(c).getBoolean("rem_walk_on",WALK_DEFAULT_ON);
+            return sBool(c,"rem_run_on",RUN_DEFAULT_ON);
+        return sBool(c,"rem_walk_on",WALK_DEFAULT_ON);
     }
     public static int hour(Context c,String kind){
-        if("goal".equals(kind)) return Prefs.sp(c).getInt("rem_goal_h",20);
-        if("run".equals(kind)) return Prefs.sp(c).getInt("rem_run_h",6);
-        return Prefs.sp(c).getInt("rem_walk_h",7);
+        if("goal".equals(kind)) return sInt(c,"rem_goal_h",20);
+        if("run".equals(kind)) return sInt(c,"rem_run_h",6);
+        return sInt(c,"rem_walk_h",7);
     }
     public static int minute(Context c,String kind){
-        if("goal".equals(kind)) return Prefs.sp(c).getInt("rem_goal_m",0);
-        if("run".equals(kind)) return Prefs.sp(c).getInt("rem_run_m",30);
-        return Prefs.sp(c).getInt("rem_walk_m",0);
+        if("goal".equals(kind)) return sInt(c,"rem_goal_m",0);
+        if("run".equals(kind)) return sInt(c,"rem_run_m",30);
+        return sInt(c,"rem_walk_m",0);
     }
     public static boolean anyOn(Context c){
         return isOn(c,"walk")||isOn(c,"goal")||isOn(c,"run");
@@ -130,10 +140,14 @@ public class Reminders extends BroadcastReceiver {
         return Prefs.sp(c).getString("rem_blocked_kind","");
     }
 
+    /** (Re)arm all reminders at their local wall-clock times. Called
+     *  on boot, app update, timezone/clock change and app open, so a
+     *  reminder always fires at the chosen local time. One kind
+     *  failing must not block the others. */
     public static void scheduleAll(Context c){
-        schedule(c,"walk",101);
-        schedule(c,"goal",102);
-        schedule(c,"run",103);
+        try{ schedule(c,"walk",101); }catch(Exception ignored){}
+        try{ schedule(c,"goal",102); }catch(Exception ignored){}
+        try{ schedule(c,"run",103); }catch(Exception ignored){}
     }
     /** Next firing time (epoch ms) for a kind, or -1 if it is off.
      *  For showing "next reminder at 8:00 pm" in the UI. */
@@ -168,8 +182,10 @@ public class Reminders extends BroadcastReceiver {
         try{
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,trigger,pi);
         }catch(Exception e){
-            am.setInexactRepeating(AlarmManager.RTC_WAKEUP,trigger,
-                    AlarmManager.INTERVAL_DAY,pi);
+            try{
+                am.setInexactRepeating(AlarmManager.RTC_WAKEUP,trigger,
+                        AlarmManager.INTERVAL_DAY,pi);
+            }catch(Exception ignored){}
         }
     }
 
@@ -180,6 +196,14 @@ public class Reminders extends BroadcastReceiver {
         // met, notifications blocked, ...). No-op cancel if turned off.
         scheduleAll(c);
         if(!isOn(c,kind)) return;
+        // Clock/timezone moved backwards can re-fire today's alarm;
+        // each kind fires at most once per local date.
+        String firedKey="rem_fired_"+kind+"_date";
+        String today=Db.today();
+        try{
+            if(today.equals(Prefs.sp(c).getString(firedKey,""))) return;
+            Prefs.sp(c).edit().putString(firedKey,today).apply();
+        }catch(Exception ignored){}
         boolean bn=Prefs.bn(c);
         int steps=Db.get(c).day(Db.today()).steps;
         int goal=Prefs.goal(c);

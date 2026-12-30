@@ -47,6 +47,10 @@ public class InstallReceiver extends BroadcastReceiver {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 try{
                     c.startActivity(confirm);
+                    // Confirmation screen is up: block a second
+                    // download/install until the final result resets
+                    // the state in record() below.
+                    UpdateChecker.markInstallPending(c);
                     return; // final result arrives in a later broadcast
                 }catch(Exception e){
                     message=e.getMessage();
@@ -72,7 +76,15 @@ public class InstallReceiver extends BroadcastReceiver {
             ed.remove("pending_version").remove("pending_changelog")
               .remove("pending_apk_url").remove("pending_release_url");
         }
+        // Every other final result — above all the user cancelling
+        // the system install screen (STATUS_FAILURE_ABORTED) — keeps
+        // pending_* intact so Update can be tapped again to retry.
         ed.apply();
+        // Reset the download/install state machine BEFORE the
+        // broadcast, so MainActivity reacting to the result (or
+        // reading it in onResume) already sees "not downloading, not
+        // installing" and can re-enable its Update button for retry.
+        UpdateChecker.resetAfterInstallResult(c,status);
         Intent b=new Intent(ACTION_INSTALL_RESULT);
         b.setPackage(c.getPackageName()); // stays inside this app
         b.putExtra(EXTRA_STATUS,status);
@@ -100,6 +112,21 @@ public class InstallReceiver extends BroadcastReceiver {
     public static void clearLastResult(Context c){
         Prefs.sp(c).edit().remove(KEY_STATUS).remove(KEY_MESSAGE)
                 .remove(KEY_PACKAGE).remove(KEY_TIME).apply();
+    }
+
+    /** True if the user cancelled the system install screen. */
+    public static boolean isCancelled(int status){
+        return status==PackageInstaller.STATUS_FAILURE_ABORTED;
+    }
+
+    /**
+     * True if tapping Update again can retry after this result:
+     * every final failure (including user cancellation) leaves the
+     * pending version stored and the state machine reset, so retry
+     * is allowed. Success/none/pending are not retries.
+     */
+    public static boolean canRetryAfter(int status){
+        return isFailure(status);
     }
 
     /** True for every final failure status (not success / none / pending). */

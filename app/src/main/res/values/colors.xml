@@ -3,4 +3,9 @@
     <color name="ic_launcher_background">#03130B</color>
     <color name="ic_launcher_dark_background">#030712</color>
     <color name="ic_launcher_light_background">#F0FDF4</color>
+    <!-- Widget: light by default, dark via values-night -->
+    <color name="widget_bg">#FFFFFF</color>
+    <color name="widget_border">#7FBF97</color>
+    <color name="widget_text">#0B2E1A</color>
+    <color name="widget_muted">#33543F</color>
 </resources>

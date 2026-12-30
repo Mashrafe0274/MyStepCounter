@@ -43,19 +43,34 @@ public class Db extends SQLiteOpenHelper {
 
     // Badge thresholds (single source; MainActivity.badges() titles/targets
     // must stay in sync with these ids/thresholds).
-    public static final String BADGE_FIRST_GOAL="first_goal";
-    public static final String BADGE_DAY_20K="day_20k";
-    public static final String BADGE_TOTAL_100K="total_100k";
-    public static final String BADGE_TOTAL_1M="total_1m";
+    // ONLY Daily-Goal completion streak tiers (user rule): single-day and
+    // total-step badges were removed. first_goal is the legacy id of the
+    // 1-day tier, kept so persisted/restored badges stay earned.
+    public static final String BADGE_FIRST_GOAL="first_goal"; // 1 day
     public static final String BADGE_STREAK_7="streak_7";
     public static final String BADGE_STREAK_30="streak_30";
+    public static final String BADGE_STREAK_90="streak_90";
+    public static final String BADGE_STREAK_180="streak_180";
+    public static final String BADGE_STREAK_365="streak_365";
+    public static final String BADGE_STREAK_730="streak_730";
+    public static final String BADGE_STREAK_1095="streak_1095";
+    public static final String BADGE_STREAK_1825="streak_1825";
+    public static final int[] BADGE_STREAK_TIERS={1,7,30,90,180,365,730,1095,1825};
+    public static final String[] BADGE_STREAK_IDS={BADGE_FIRST_GOAL,BADGE_STREAK_7,
+        BADGE_STREAK_30,BADGE_STREAK_90,BADGE_STREAK_180,BADGE_STREAK_365,
+        BADGE_STREAK_730,BADGE_STREAK_1095,BADGE_STREAK_1825};
+    public static boolean isStreakBadgeId(String id){
+        if(id==null) return false;
+        for(String b:BADGE_STREAK_IDS) if(b.equals(id)) return true;
+        return false;
+    }
 
     private static Db inst;
     public static synchronized Db get(Context c){
         if(inst==null) inst=new Db(c.getApplicationContext());
         return inst;
     }
-    private Db(Context c){ super(c,"steps.db",null,4); }
+    private Db(Context c){ super(c,"steps.db",null,5); }
 
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE days(date TEXT PRIMARY KEY, steps INTEGER, walk INTEGER, run INTEGER, active INTEGER, goal INTEGER, goal_met INTEGER, active_sec REAL)");
@@ -63,6 +78,7 @@ public class Db extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE notifs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, title TEXT, body TEXT, seen INTEGER)");
         db.execSQL("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ts INTEGER, duration_sec INTEGER, steps INTEGER, distance_m REAL, notes TEXT, effort INTEGER, photo_uri TEXT, route TEXT, gps_distance_m REAL)");
         db.execSQL("CREATE TABLE weight_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kg REAL)");
+        db.execSQL("CREATE TABLE earned_badges(id TEXT PRIMARY KEY, earned_at INTEGER)");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int o,int n){
         if(o<2) db.execSQL("CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ts INTEGER, duration_sec INTEGER, steps INTEGER, distance_m REAL)");
@@ -75,12 +91,24 @@ public class Db extends SQLiteOpenHelper {
             db.execSQL("CREATE TABLE IF NOT EXISTS weight_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kg REAL)");
         }
         if(o<4) ensureDayColumns(db);
+        if(o<5) ensureBadgeTable(db);
+    }
+    private void ensureBadgeTable(SQLiteDatabase db){
+        try{ db.execSQL("CREATE TABLE IF NOT EXISTS earned_badges(id TEXT PRIMARY KEY, earned_at INTEGER)"); }
+        catch(Exception ignored){}
     }
     @Override public void onOpen(SQLiteDatabase db){
         super.onOpen(db);
         // Guard against a partially-applied upgrade: columns are cheap to
         // re-check and every read below assumes they exist.
         ensureDayColumns(db);
+        ensureBadgeTable(db);
+        // One session per (kind, start-ts): makes restore/double-stop
+        // idempotent at the storage layer. If legacy duplicates already
+        // exist the index cannot be created; addSession()'s code guard
+        // still applies, so failure here is not fatal.
+        try{ db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_kind_ts ON sessions(kind,ts)"); }
+        catch(Exception ignored){}
     }
     private void ensureDayColumns(SQLiteDatabase db){
         try{ db.execSQL("ALTER TABLE days ADD COLUMN goal INTEGER"); }catch(Exception ignored){}
@@ -98,6 +126,18 @@ public class Db extends SQLiteOpenHelper {
     public static String fmt(Date d){ return new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(d); }
     public static String offsetDay(int off){
         Calendar c=Calendar.getInstance(); c.add(Calendar.DAY_OF_YEAR,off); return fmt(c.getTime());
+    }
+    /** Whole calendar days from a to b (b-a), DST-proof: both dates are
+     *  re-based to UTC midnights, so a 23/25-hour local day cannot shrink
+     *  or stretch the count the way a millis/86400000 division does. */
+    private static long calendarDaysBetween(String a,String b){
+        Calendar ca=parseDay(a), cb=parseDay(b);
+        if(ca==null||cb==null) return -1;
+        java.util.Calendar x=java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        x.clear(); x.set(ca.get(Calendar.YEAR),ca.get(Calendar.MONTH),ca.get(Calendar.DAY_OF_MONTH));
+        java.util.Calendar y=java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        y.clear(); y.set(cb.get(Calendar.YEAR),cb.get(Calendar.MONTH),cb.get(Calendar.DAY_OF_MONTH));
+        return (y.getTimeInMillis()-x.getTimeInMillis())/86400000L;
     }
     private static Calendar parseDay(String date){
         try{
@@ -229,31 +269,53 @@ public class Db extends SQLiteOpenHelper {
      *  before the first recorded day from the denominator. Days after first
      *  recording with no steps still count as 0 (they are real gaps).
      *  MainActivity: replace sum/n (History) and weekTotal/7 with this. */
-    public synchronized long averageStepsLastDays(int n){
+    /** Denominator averageStepsLastDays(n) will use: calendar days in the
+     *  window on/after the first recorded day. UI should label the average
+     *  with this ("last 3 days") instead of claiming a full week for a
+     *  brand-new user. 0 when there is no data yet. */
+    public synchronized int daysCountedInAverage(int n){
         if(n<=0) return 0;
         String first=firstRecordedDate();
         if(first==null) return 0;
         String windowStart=offsetDay(-(n-1));
         String start=first.compareTo(windowStart)>0?first:windowStart;
-        Calendar cs=parseDay(start), ct=parseDay(today());
-        if(cs==null||ct==null) return 0;
-        long days=(ct.getTimeInMillis()-cs.getTimeInMillis())/86400000L+1;
-        if(days<=0) days=1;
+        long span=calendarDaysBetween(start,today());
+        if(span<0) return 0; // first record is future-dated (clock change)
+        return (int)Math.min(n,span+1);
+    }
+    public synchronized long averageStepsLastDays(int n){
+        int days=daysCountedInAverage(n);
+        if(days<=0) return 0;
+        String first=firstRecordedDate();
+        String windowStart=offsetDay(-(n-1));
+        String start=first.compareTo(windowStart)>0?first:windowStart;
         Cursor cur=getReadableDatabase().rawQuery(
             "SELECT COALESCE(SUM(steps),0) FROM days WHERE date>=? AND date<=?",
             new String[]{start,today()});
         long sum=cur.moveToFirst()?cur.getLong(0):0; cur.close();
         return sum/days;
     }
+    /** Highlights "week daily average": last 7 calendar days, but a user
+     *  who installed 3 days ago is averaged over 3 days, not 7.
+     *  MainActivity hook: replace weekTotal/7 with this. */
+    public synchronized long weeklyAverageSteps(){
+        return averageStepsLastDays(7);
+    }
     /** Average steps/day since the first recorded day (inclusive). */
     public synchronized long averageStepsSinceFirstRecorded(){
         String first=firstRecordedDate();
         if(first==null) return 0;
-        Calendar cs=parseDay(first), ct=parseDay(today());
-        if(cs==null||ct==null) return 0;
-        long days=(ct.getTimeInMillis()-cs.getTimeInMillis())/86400000L+1;
-        if(days<=0) days=1;
-        return totalSteps()/days;
+        long span=calendarDaysBetween(first,today());
+        if(span<0) return 0;
+        return totalSteps()/(span+1);
+    }
+    /** First day with steps>0, or null (firstRecordedDate may be a 0-step
+     *  row created by setting a goal on install day). */
+    public synchronized String firstActiveDate(){
+        Cursor cur=getReadableDatabase().rawQuery(
+            "SELECT MIN(date) FROM days WHERE steps>0",null);
+        String s=cur.moveToFirst()&&!cur.isNull(0)?cur.getString(0):null;
+        cur.close(); return s;
     }
 
     public synchronized int streak(int goal){
@@ -289,30 +351,127 @@ public class Db extends SQLiteOpenHelper {
         return Math.max(best,streak(goal));
     }
 
-    /** Badge ids currently earned, using per-day goal snapshots for
-     *  first_goal/streaks. StepService diffs this against the notified set
-     *  to fire the earned notification; MainActivity.badges() should mirror
-     *  these definitions (first_goal = any day met its own goal, not
-     *  bestSteps vs today's goal). */
-    public synchronized Set<String> earnedBadgeIds(int currentGoal){
-        Set<String> out=new HashSet<>();
-        long total=totalSteps();
-        Day best=bestDay();
-        int bestSteps=best==null?0:best.steps;
-        boolean anyGoal=false;
-        for(Day d:allDaysDesc()) if(d.metGoal(currentGoal)){ anyGoal=true; break; }
-        if(anyGoal) out.add(BADGE_FIRST_GOAL);
-        if(bestSteps>=20000) out.add(BADGE_DAY_20K);
-        if(total>=100000) out.add(BADGE_TOTAL_100K);
-        if(total>=1000000) out.add(BADGE_TOTAL_1M);
-        int bs=Math.max(streak(currentGoal),bestStreak(currentGoal));
-        if(bs>=7) out.add(BADGE_STREAK_7);
-        if(bs>=30) out.add(BADGE_STREAK_30);
-        return out;
+    /** Freeze legacy days (recorded before goal snapshots, goal=0) at the
+     *  given goal, latching goal_met for those that met it. Without this,
+     *  legacy days are judged by whatever the CURRENT goal is, so raising
+     *  the goal retroactively un-meets them (streak/first_goal shrink).
+     *  Freezing at the first goal seen by this version preserves exactly
+     *  what the fallback was already showing, then never changes again.
+     *  @return days frozen. */
+    public synchronized int freezeLegacyGoalSnapshots(int fallbackGoal){
+        if(fallbackGoal<=0) return 0;
+        int frozen=0;
+        for(Day d:allDaysDesc()){
+            if(d.goal>0) continue;
+            d.goal=fallbackGoal;
+            if(d.steps>=fallbackGoal) d.goalMet=true;
+            writeDay(getWritableDatabase(),d);
+            frozen++;
+        }
+        return frozen;
     }
 
-    public synchronized void putDay(Day d,int[] hours){
-        // Restore/merge: keep an existing goal snapshot/latch if the incoming
+    /** True if any day met ITS OWN goal snapshot (first_goal definition).
+     *  MainActivity.badges() hook: first_goal current/target must use this
+     *  (e.g. target=1,current=anyGoalMetDay?1:0), not bestSteps vs today's
+     *  goal, which un-earns the badge when the goal is raised. */
+    public synchronized boolean anyGoalMetDay(int currentGoal){
+        for(Day d:allDaysDesc()) if(d.metGoal(currentGoal)) return true;
+        return false;
+    }
+
+    // ---- earned-badge persistence ----
+    // A badge, once earned, is stored in earned_badges and never removed:
+    // raising the goal, restoring an older backup over newer days, or any
+    // other recompute cannot un-earn it. earnedBadgeIds() below unions the
+    // live computation with the persisted set and persists anything new,
+    // so existing callers (StepService.checkBadges) get persistence with
+    // no change. Earned-at is first-seen time (0 = restored/unknown).
+
+    /** Persisted earned badges: id -> earned_at millis (0 if unknown). */
+    public synchronized Map<String,Long> earnedBadgesWithDates(){
+        Map<String,Long> out=new HashMap<>();
+        try{
+            Cursor cur=getReadableDatabase().rawQuery(
+                "SELECT id,earned_at FROM earned_badges",null);
+            while(cur.moveToNext()) out.put(cur.getString(0),cur.getLong(1));
+            cur.close();
+        }catch(Exception ignored){}
+        return out;
+    }
+    public synchronized Set<String> persistedBadgeIds(){
+        return new HashSet<>(earnedBadgesWithDates().keySet());
+    }
+    public synchronized boolean isBadgeEarned(String id,int currentGoal){
+        return earnedBadgeIds(currentGoal).contains(id);
+    }
+    /** Record badges as earned (insert-or-ignore; never deletes, keeps the
+     *  earliest earned_at). @return rows newly inserted. */
+    public synchronized int recordEarnedBadges(Map<String,Long> badges){
+        if(badges==null||badges.isEmpty()) return 0;
+        int inserted=0;
+        SQLiteDatabase db=getWritableDatabase();
+        for(Map.Entry<String,Long> e:badges.entrySet()){
+            String id=e.getKey();
+            if(!isStreakBadgeId(id)) continue;
+            ContentValues v=new ContentValues();
+            v.put("id",id);
+            v.put("earned_at",e.getValue()==null?0L:Math.max(0L,e.getValue()));
+            if(db.insertWithOnConflict("earned_badges",null,v,
+                    SQLiteDatabase.CONFLICT_IGNORE)>0) inserted++;
+        }
+        return inserted;
+    }
+    public synchronized int recordEarnedBadges(Set<String> ids){
+        if(ids==null||ids.isEmpty()) return 0;
+        Map<String,Long> map=new HashMap<>();
+        long now=System.currentTimeMillis();
+        for(String id:ids) map.put(id,now);
+        return recordEarnedBadges(map);
+    }
+    /** Merge badges from a restored backup (BackupUtil.applyBadges).
+     *  Unknown ids are kept: a backup from a newer version may carry
+     *  badges this version does not render yet, and dropping them would
+     *  lose them permanently. */
+    public synchronized int restoreEarnedBadges(Map<String,Long> badges){
+        return recordEarnedBadges(badges);
+    }
+
+    /** Badge ids earned: live computation (per-day goal snapshots for
+     *  first_goal/streaks) UNION persisted earned badges. Side effects by
+     *  design: legacy goal snapshots are frozen at currentGoal and any
+     *  newly earned badge is persisted, so neither can be lost by a later
+     *  goal change. MainActivity.badges() should render earned-ness from
+     *  this set; StepService diffs it against the notified set. */
+    public synchronized Set<String> earnedBadgeIds(int currentGoal){
+        freezeLegacyGoalSnapshots(currentGoal);
+        // Only streak tiers survive: legacy single-day/total badges in the
+        // persisted set are dropped from view (never re-earned/notified).
+        Set<String> out=new HashSet<>();
+        for(String id:persistedBadgeIds()) if(isStreakBadgeId(id)) out.add(id);
+        int bs=Math.max(streak(currentGoal),bestStreak(currentGoal));
+        if(anyGoalMetDay(currentGoal)) bs=Math.max(bs,1);
+        for(int i=0;i<BADGE_STREAK_TIERS.length;i++)
+            if(bs>=BADGE_STREAK_TIERS[i]) out.add(BADGE_STREAK_IDS[i]);
+        recordEarnedBadges(out);
+        return out;
+    }
+    /** Explicit-name alias for call sites that mean "recompute + persist"
+     *  (app start, Records screen, after restore / goal change). */
+    public synchronized Set<String> refreshEarnedBadges(int currentGoal){
+        return earnedBadgeIds(currentGoal);
+    }
+
+    /** Restore/merge one day. @return false (nothing written) for a null
+     *  day or an unparseable/future-invalid date; negative counts from a
+     *  corrupt backup are clamped to 0 instead of poisoning totals. */
+    public synchronized boolean putDay(Day d,int[] hours){
+        if(d==null||d.date==null||parseDay(d.date)==null) return false;
+        d.steps=Math.max(0,d.steps); d.walk=Math.max(0,d.walk);
+        d.run=Math.max(0,d.run); d.activeMin=Math.max(0,d.activeMin);
+        if(!(d.activeSec>=0)||Double.isNaN(d.activeSec)) d.activeSec=0;
+        d.goal=Math.max(0,d.goal);
+        // Keep an existing goal snapshot/latch if the incoming
         // day carries none (old backups), and never un-latch goalMet.
         Day existing=day(d.date);
         if(d.goal<=0) d.goal=existing.goal;
@@ -322,44 +481,170 @@ public class Db extends SQLiteOpenHelper {
         writeDay(getWritableDatabase(),d);
         if(hours!=null) for(int h=0;h<24&&h<hours.length;h++){
             ContentValues hv=new ContentValues();
-            hv.put("date",d.date); hv.put("hour",h); hv.put("steps",hours[h]);
+            hv.put("date",d.date); hv.put("hour",h);
+            hv.put("steps",Math.max(0,hours[h]));
             getWritableDatabase().insertWithOnConflict("hours",null,hv,SQLiteDatabase.CONFLICT_REPLACE);
         }
+        return true;
     }
     public static class Session{
         public long id,ts; public String kind,notes,photoUri,route; public int durationSec,steps,effort; public double distanceM,gpsDistanceM;
     }
+    /** Insert a session, with storage-layer guards so no caller (live UI,
+     *  restore, double-tap) can create junk rows:
+     *  <ul>
+     *   <li>kind must be "run"/"walk", ts must be &gt; 0;</li>
+     *   <li>0-second sessions are rejected (double-tap stop / corrupt
+     *       backup) — durationSec must be &gt; 0;</li>
+     *   <li>negative steps/distance are clamped to 0, NaN distance to 0;</li>
+     *   <li>duplicate (kind, ts) returns the EXISTING row id without
+     *       inserting, making restore and double-stop idempotent even
+     *       when the caller's own dedupe list is capped/stale.</li>
+     *  </ul>
+     *  @return row id (existing id for a duplicate), or -1 if rejected.
+     *  MainActivity hook: stopAndSaveSession must treat id&lt;=0 as
+     *  "too short, not saved" (no shoe mileage, no effort dialog). */
     public synchronized long addSession(String kind,long ts,int durationSec,int steps,double distanceM){
+        if(kind==null) return -1;
+        kind=kind.trim().toLowerCase(Locale.US);
+        if(!kind.equals("run")&&!kind.equals("walk")) return -1;
+        if(ts<=0||durationSec<=0) return -1;
+        Session existing=sessionByKindTs(kind,ts);
+        if(existing!=null) return existing.id;
         ContentValues v=new ContentValues();
         v.put("kind",kind); v.put("ts",ts); v.put("duration_sec",durationSec);
-        v.put("steps",steps); v.put("distance_m",distanceM);
-        return getWritableDatabase().insert("sessions",null,v);
+        v.put("steps",Math.max(0,steps));
+        v.put("distance_m",Double.isNaN(distanceM)?0.0:Math.max(0.0,distanceM));
+        long id=getWritableDatabase().insertWithOnConflict(
+                "sessions",null,v,SQLiteDatabase.CONFLICT_IGNORE);
+        if(id<=0){ // unique index caught a race/legacy duplicate
+            Session dup=sessionByKindTs(kind,ts);
+            return dup==null?-1:dup.id;
+        }
+        return id;
     }
-    public synchronized void updateSession(long id,String notes,int effort,String photoUri,String route,double gpsM){
+    public synchronized Session sessionByKindTs(String kind,long ts){
+        Cursor cur=getReadableDatabase().rawQuery(
+            "SELECT "+SESSION_COLS+" FROM sessions WHERE kind=? AND ts=? LIMIT 1",
+            new String[]{kind,String.valueOf(ts)});
+        Session ss=cur.moveToFirst()?readSession(cur,kind):null;
+        cur.close(); return ss;
+    }
+    /** True if a session with this start time already exists (either kind).
+     *  Restore dedupe should use this / rely on addSession's guard instead
+     *  of building a set from the capped sessions(kind) list. */
+    public synchronized boolean hasSessionAt(long ts){
+        Cursor cur=getReadableDatabase().rawQuery(
+            "SELECT 1 FROM sessions WHERE ts=? LIMIT 1",
+            new String[]{String.valueOf(ts)});
+        boolean found=cur.moveToFirst(); cur.close(); return found;
+    }
+    /** @return true if a row was updated. Effort is clamped to 1..10;
+     *  NaN/negative GPS distance is ignored rather than stored. */
+    public synchronized boolean updateSession(long id,String notes,int effort,String photoUri,String route,double gpsM){
+        if(id<=0) return false;
         ContentValues v=new ContentValues();
         if(notes!=null) v.put("notes",notes);
-        if(effort>0) v.put("effort",effort);
+        if(effort>0) v.put("effort",Math.min(10,effort));
         if(photoUri!=null) v.put("photo_uri",photoUri);
         if(route!=null) v.put("route",route);
-        if(gpsM>0) v.put("gps_distance_m",gpsM);
-        getWritableDatabase().update("sessions",v,"id=?",new String[]{String.valueOf(id)});
+        if(gpsM>0&&!Double.isNaN(gpsM)) v.put("gps_distance_m",gpsM);
+        if(v.size()==0) return sessionById(id)!=null;
+        return getWritableDatabase().update("sessions",v,"id=?",
+                new String[]{String.valueOf(id)})>0;
     }
-    public synchronized void fixSession(long id,int durationSec,double distanceM){
+    /** Fix duration/distance. Rejects 0/negative duration (same guard as
+     *  addSession) and negative/NaN distance. @return true if updated. */
+    public synchronized boolean fixSession(long id,int durationSec,double distanceM){
+        if(id<=0||durationSec<=0||Double.isNaN(distanceM)||distanceM<0) return false;
         ContentValues v=new ContentValues();
         v.put("duration_sec",durationSec); v.put("distance_m",distanceM);
-        getWritableDatabase().update("sessions",v,"id=?",new String[]{String.valueOf(id)});
+        return getWritableDatabase().update("sessions",v,"id=?",
+                new String[]{String.valueOf(id)})>0;
     }
-    public synchronized void deleteSession(long id){
-        getWritableDatabase().delete("sessions","id=?",new String[]{String.valueOf(id)});
+    public synchronized boolean deleteSession(long id){
+        if(id<=0) return false;
+        return getWritableDatabase().delete("sessions","id=?",
+                new String[]{String.valueOf(id)})>0;
     }
-    public synchronized void addWeight(double kg){
-        addWeightAt(System.currentTimeMillis(),kg);
+    public static class WeightEntry{
+        public long id,ts; public double kg;
+        public WeightEntry(long id,long ts,double kg){this.id=id;this.ts=ts;this.kg=kg;}
     }
-    /** Insert a weight entry at an explicit time (backup restore). */
+    static boolean validKg(double kg){
+        return !Double.isNaN(kg)&&kg>20&&kg<300;
+    }
+    /** @return row id, or -1 if kg is outside the sane 20..300 range. */
+    public synchronized long addWeight(double kg){
+        return addWeightAt(System.currentTimeMillis(),kg);
+    }
+    /** Insert a weight entry at an explicit time (backup restore).
+     *  Validates ts/kg at the storage layer so a corrupt backup cannot
+     *  insert 0 kg / negative-time rows. @return row id or -1. */
     public synchronized long addWeightAt(long ts,double kg){
+        if(ts<=0||!validKg(kg)) return -1;
         ContentValues v=new ContentValues();
         v.put("ts",ts); v.put("kg",kg);
         return getWritableDatabase().insert("weight_log",null,v);
+    }
+    /** Weight entries with row ids, oldest first. UI edit/delete should
+     *  use these ids (weightLog()'s double[] pairs carry no identity). */
+    public synchronized List<WeightEntry> weightEntries(){
+        List<WeightEntry> out=new ArrayList<>();
+        Cursor cur=getReadableDatabase().rawQuery(
+            "SELECT id,ts,kg FROM weight_log ORDER BY ts ASC,id ASC",null);
+        while(cur.moveToNext())
+            out.add(new WeightEntry(cur.getLong(0),cur.getLong(1),cur.getDouble(2)));
+        cur.close(); return out;
+    }
+    public synchronized WeightEntry weightEntryById(long id){
+        Cursor cur=getReadableDatabase().rawQuery(
+            "SELECT id,ts,kg FROM weight_log WHERE id=?",
+            new String[]{String.valueOf(id)});
+        WeightEntry w=cur.moveToFirst()
+            ?new WeightEntry(cur.getLong(0),cur.getLong(1),cur.getDouble(2)):null;
+        cur.close(); return w;
+    }
+    /** Edit one entry's kg (and optionally its time; ts&lt;=0 keeps the
+     *  existing time). @return true if a row was updated. After editing
+     *  the latest entry the UI should also refresh Prefs weight. */
+    public synchronized boolean updateWeight(long id,long ts,double kg){
+        if(id<=0||!validKg(kg)) return false;
+        ContentValues v=new ContentValues();
+        v.put("kg",kg);
+        if(ts>0) v.put("ts",ts);
+        return getWritableDatabase().update("weight_log",v,"id=?",
+                new String[]{String.valueOf(id)})>0;
+    }
+    public synchronized boolean updateWeight(long id,double kg){
+        return updateWeight(id,0,kg);
+    }
+    /** Edit by timestamp, for UI rows built from weightLog() pairs. If
+     *  several entries share the ts only the first is edited; prefer the
+     *  id-based overload with weightEntries(). */
+    public synchronized boolean updateWeightAt(long ts,double kg){
+        if(ts<=0||!validKg(kg)) return false;
+        for(WeightEntry w:weightEntries())
+            if(w.ts==ts) return updateWeight(w.id,kg);
+        return false;
+    }
+    public synchronized boolean deleteWeight(long id){
+        if(id<=0) return false;
+        return getWritableDatabase().delete("weight_log","id=?",
+                new String[]{String.valueOf(id)})>0;
+    }
+    /** Delete by timestamp (weightLog() rows). Deletes ONE entry — the
+     *  first with that ts — never every entry sharing it. */
+    public synchronized boolean deleteWeightAt(long ts){
+        if(ts<=0) return false;
+        for(WeightEntry w:weightEntries())
+            if(w.ts==ts) return deleteWeight(w.id);
+        return false;
+    }
+    /** Most recent logged kg, or 0 if the log is empty. */
+    public synchronized double latestWeightKg(){
+        List<WeightEntry> all=weightEntries();
+        return all.isEmpty()?0:all.get(all.size()-1).kg;
     }
     public synchronized List<double[]> weightLog(){
         List<double[]> out=new ArrayList<>();
@@ -448,6 +733,10 @@ public class Db extends SQLiteOpenHelper {
     public synchronized int unseenCount(){
         Cursor cur=getReadableDatabase().rawQuery("SELECT COUNT(*) FROM notifs WHERE seen=0",null);
         int c=cur.moveToFirst()?cur.getInt(0):0; cur.close(); return c;
+    }
+    public synchronized void markSeen(long id){
+        ContentValues v=new ContentValues(); v.put("seen",1);
+        getWritableDatabase().update("notifs",v,"id=?",new String[]{String.valueOf(id)});
     }
     public synchronized void markAllSeen(){
         getWritableDatabase().execSQL("UPDATE notifs SET seen=1");

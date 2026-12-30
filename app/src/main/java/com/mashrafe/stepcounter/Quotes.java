@@ -1,6 +1,13 @@
 package com.mashrafe.stepcounter;
 
-/** Built-in Daily Quotes (offline, no attribution). Date-seeded selection. */
+import java.time.LocalDate;
+import java.time.ZoneId;
+
+/**
+ * Built-in Daily Quotes (offline, no attribution). Date-seeded
+ * selection: the quote changes at Bangladesh midnight
+ * (Asia/Dhaka date), whatever timezone the phone is set to.
+ */
 public class Quotes {
     public static final String[][] QUOTES={
         {"প্রতিদিনের ছোট হাঁটাই একদিন বড় পরিবর্তন আনে।","Small daily walks bring big change one day."},
@@ -96,9 +103,29 @@ public class Quotes {
         {"প্রতিটি নতুন দিন আল্লাহর রহমত।","Every new day is Allah's mercy."},
         {"এগিয়ে চলাই জীবন।","Moving forward is life."},
     };
+    private static final ZoneId DHAKA=ZoneId.of("Asia/Dhaka");
+
+    /** Today's date in Bangladesh (Asia/Dhaka), not the phone zone. */
+    public static LocalDate todayInDhaka(){
+        try{
+            return LocalDate.now(DHAKA);
+        }catch(Exception e){
+            // Zone data unavailable (should not happen): Bangladesh is
+            // UTC+6 with no daylight saving, so shift then take the
+            // UTC date.
+            return LocalDate.ofEpochDay(
+                    Math.floorDiv(System.currentTimeMillis()+6*3600_000L,
+                            86400_000L));
+        }
+    }
+
+    /** Index of today's quote; rolls over at Asia/Dhaka midnight. */
+    public static int todayIndex(){
+        long day=todayInDhaka().toEpochDay();
+        return (int)Math.floorMod(day,QUOTES.length);
+    }
+
     public static String[] forToday(){
-        long day=System.currentTimeMillis()/86400000L;
-        int idx=(int)Math.floorMod(day,QUOTES.length);
-        return QUOTES[idx];
+        return QUOTES[todayIndex()];
     }
 }

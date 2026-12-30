@@ -130,10 +130,197 @@ public class UpdateChecker {
 
     public interface Callback{ void done(boolean ok,String latestTag,String url,String error); }
 
+    /** Raw "look automatically" toggle, ignoring Stay. */
+    public static boolean autoUpdateOn(Context ctx){
+        return Prefs.sp(ctx).getBoolean("auto_update",true);
+    }
+
+    /** Raw "Stay on this version" toggle. */
+    public static boolean stayOn(Context ctx){
+        return Prefs.sp(ctx).getBoolean("stay_current",false);
+    }
+
     public static boolean autoCheckOn(Context ctx){
         refreshVersion(ctx);
-        return Prefs.sp(ctx).getBoolean("auto_update",true)
-                && !Prefs.sp(ctx).getBoolean("stay_current",false);
+        return autoUpdateOn(ctx) && !stayOn(ctx);
+    }
+
+    /**
+     * Set the auto-check toggle (checker-side flag). Turning it OFF
+     * suppresses the automatic pending-update popup and background
+     * notifications (see {@link #shouldShowPendingPopup(Context)}); the
+     * stored pending version is kept so a manual check can still show
+     * it. Prefer this over writing "auto_update" directly.
+     */
+    public static void setAutoUpdate(Context ctx,boolean on){
+        Prefs.sp(ctx).edit().putBoolean("auto_update",on).apply();
+        scheduleBackground(ctx);
+    }
+
+    /** Set the Stay toggle; reschedules/cancels the background check. */
+    public static void setStay(Context ctx,boolean on){
+        Prefs.sp(ctx).edit().putBoolean("stay_current",on).apply();
+        scheduleBackground(ctx);
+    }
+
+    /** Stored pending (newer) version tag, or "" if none. */
+    public static String pendingVersion(Context ctx){
+        String v=Prefs.sp(ctx).getString("pending_version","");
+        return v==null?"":v;
+    }
+
+    /**
+     * Gate for the AUTOMATIC pending-update popup (app open, background
+     * check, notification-tap auto-open): show it only when auto-check
+     * is ON, Stay is OFF, and a newer version is actually pending.
+     * Turning auto-check OFF therefore suppresses a pending popup even
+     * if the pending version was stored earlier. A manual check must
+     * NOT use this gate — it reports through
+     * {@link #checkManual(Context,ManualCallback)} instead, so the user
+     * always gets a result message.
+     */
+    public static boolean shouldShowPendingPopup(Context ctx){
+        if(!autoCheckOn(ctx)) return false;
+        String pending=pendingVersion(ctx);
+        return !pending.isEmpty() && isNewer(ctx,pending);
+    }
+
+    // ---- download / install state machine ----------------------------
+    // One download at a time, identified by a generation token. Cancel
+    // invalidates the token, so an immediate retry gets a fresh token
+    // and the cancelled thread can no longer write progress, clear the
+    // new download's connection, verify, or start an install — no
+    // double-download race on the shared update.apk file.
+    // MainActivity must: token=beginDownload(ctx) (0 = already busy,
+    // do not start); check isDownloadCurrent(token) in the read loop
+    // and before verify/install; registerDownloadConnection(token,con)
+    // right after opening the connection; cancel via
+    // cancelDownload(ctx,token); finally finishDownload(ctx,token).
+    private static long downloadGen=0;
+    private static long activeDownload=0;      // token, 0 = none
+    private static HttpURLConnection activeDownloadCon=null;
+    private static boolean installInProgress=false;
+
+    /** Start a download; returns its token, or 0 if one is running. */
+    public static synchronized long beginDownload(Context ctx){
+        if(activeDownload!=0) return 0;
+        activeDownload=++downloadGen;
+        installInProgress=false;
+        Prefs.sp(ctx).edit()
+                .putBoolean("update_download_active",true)
+                .putBoolean("update_install_in_progress",false)
+                .putBoolean("update_download_cancelled",false).apply();
+        return activeDownload;
+    }
+
+    /** True only while {@code token} is still the live download. */
+    public static synchronized boolean isDownloadCurrent(long token){
+        return token!=0 && token==activeDownload;
+    }
+
+    public static synchronized boolean downloadActive(){
+        return activeDownload!=0;
+    }
+
+    public static synchronized boolean installInProgress(){
+        return installInProgress;
+    }
+
+    /**
+     * Attach the live connection so cancel can disconnect it. Returns
+     * false (and disconnects {@code con}) if the token was already
+     * cancelled/superseded — the caller must abort in that case.
+     */
+    public static boolean registerDownloadConnection(long token,
+                                                     HttpURLConnection con){
+        synchronized(UpdateChecker.class){
+            if(isDownloadCurrent(token)){ activeDownloadCon=con; return true; }
+        }
+        try{ con.disconnect(); }catch(Exception ignored){}
+        return false;
+    }
+
+    /**
+     * Cancel the download with this token: invalidates it at once (an
+     * immediate retry via beginDownload() gets a new token) and
+     * disconnects its connection. A stale token cancels nothing, so a
+     * late cancel tap can never kill the retry that replaced it.
+     * Returns true if this call actually cancelled the live download.
+     */
+    public static boolean cancelDownload(Context ctx,long token){
+        HttpURLConnection con;
+        synchronized(UpdateChecker.class){
+            if(!isDownloadCurrent(token)) return false;
+            activeDownload=0;
+            con=activeDownloadCon; activeDownloadCon=null;
+        }
+        if(con!=null) try{ con.disconnect(); }catch(Exception ignored){}
+        Prefs.sp(ctx).edit()
+                .putBoolean("update_download_active",false)
+                .putBoolean("update_download_cancelled",true).apply();
+        return true;
+    }
+
+    /**
+     * Download thread finished (success, failure or cancelled). Only
+     * the live token clears the state; a superseded thread's finally
+     * block must not clear the retry's state. Returns true if cleared.
+     */
+    public static synchronized boolean finishDownload(Context ctx,long token){
+        if(!isDownloadCurrent(token)) return false;
+        activeDownload=0; activeDownloadCon=null;
+        Prefs.sp(ctx).edit()
+                .putBoolean("update_download_active",false).apply();
+        return true;
+    }
+
+    /**
+     * Hand a verified download over to the installer: ends the
+     * download state and marks install in progress. Returns false if
+     * the token is stale (cancelled while verifying) — do not install.
+     */
+    public static synchronized boolean beginInstall(Context ctx,long token){
+        if(!isDownloadCurrent(token)) return false;
+        activeDownload=0; activeDownloadCon=null;
+        installInProgress=true;
+        Prefs.sp(ctx).edit()
+                .putBoolean("update_download_active",false)
+                .putBoolean("update_install_in_progress",true).apply();
+        return true;
+    }
+
+    /** Install confirmation screen is up (InstallReceiver pending). */
+    public static synchronized void markInstallPending(Context ctx){
+        installInProgress=true;
+        Prefs.sp(ctx).edit()
+                .putBoolean("update_install_in_progress",true).apply();
+    }
+
+    /**
+     * Reset download/install state after a FINAL install result, so
+     * the Update button can be used again. Crucially this includes
+     * user cancellation (STATUS_FAILURE_ABORTED): the pending version
+     * is kept (InstallReceiver only clears it on success), so tapping
+     * Update retries the same update. Called by InstallReceiver
+     * before it broadcasts, so any UI reacting to the result already
+     * sees the reset state.
+     */
+    public static synchronized void resetAfterInstallResult(Context ctx,
+                                                             int status){
+        activeDownload=0; activeDownloadCon=null;
+        installInProgress=false;
+        downloadGen++; // invalidate any token still held by old threads
+        Prefs.sp(ctx).edit()
+                .putBoolean("update_download_active",false)
+                .putBoolean("update_install_in_progress",false)
+                .putBoolean("update_download_cancelled",false).apply();
+    }
+
+    /** True when tapping Update can start a fresh download/install. */
+    public static synchronized boolean canRetryUpdate(Context ctx){
+        return activeDownload==0 && !installInProgress
+                && !pendingVersion(ctx).isEmpty()
+                && isNewer(ctx,pendingVersion(ctx));
     }
 
     /** Schedule/cancel the ~15-minute background check.
@@ -182,12 +369,69 @@ public class UpdateChecker {
     }
 
     /**
+     * Manual ("Check for updates" tap) result. {@code message} is
+     * always a non-empty, user-ready line in the app language —
+     * including when Stay is ON or auto-check is OFF, where the
+     * automatic popup is suppressed but a manual check must still
+     * tell the user what it found. {@code newer} says whether
+     * {@code latestTag} is newer than the installed version.
+     */
+    public interface ManualCallback{
+        void done(boolean ok,boolean newer,String latestTag,String url,
+                  String error,String message);
+    }
+
+    /**
+     * Manual check: always reports a result/message through the
+     * callback (exactly once, background thread), even with Stay ON
+     * or auto-check OFF. Never posts a system notification and never
+     * relies on the automatic popup; the caller shows {@code message}
+     * (and may open the update sheet itself when {@code newer}).
+     * The pending version/changelog are still stored, so the sheet
+     * and a later retry work.
+     */
+    public static void checkManual(final Context ctx,final ManualCallback cb){
+        final Context app=ctx.getApplicationContext();
+        checkInternal(app,true,(ok,tag,url,err)->{
+            boolean newer=ok&&tag!=null&&isNewer(app,tag);
+            String message;
+            boolean bn=Prefs.bn(app);
+            if(!ok){
+                message=bn?"Update চেক করা যায়নি। Internet চালু আছে কিনা দেখে আবার চেষ্টা করুন।"
+                        :"Could not check for updates. Check your internet and try again.";
+            }else if(newer&&stayOn(app)){
+                message=bn?"নতুন version "+tag+" এসেছে, কিন্তু \"Stay\" চালু থাকায় Update-এর খবর দেখানো হচ্ছে না। চাইলে Stay বন্ধ করে Update করুন।"
+                        :"Version "+tag+" is available, but Stay is ON so update alerts are off. Turn Stay off to update.";
+            }else if(newer){
+                message=bn?"নতুন version "+tag+" এসেছে।"
+                        :"Version "+tag+" is available.";
+            }else{
+                message=bn?"আপনি সর্বশেষ version-এই আছেন (Version "
+                                +currentVersion(app)+")।"
+                        :"You are already on the latest version ("
+                                +currentVersion(app)+").";
+            }
+            if(cb!=null) cb.done(ok,newer,tag,url,err,message);
+        });
+    }
+
+    /**
      * Check GitHub for the latest release on a background thread.
      * The callback (if any) is invoked exactly once, on that background
      * thread — post to a Handler before touching UI. Offline / any error:
      * callback gets ok=false and nothing is shown to the user here.
+     * This is the automatic/background entry point: with auto-check
+     * OFF or Stay ON it posts no notification and the pending popup
+     * stays suppressed ({@link #shouldShowPendingPopup(Context)}).
+     * For a user-tapped check use
+     * {@link #checkManual(Context,ManualCallback)}.
      */
     public static void check(Context ctx,Callback cb){
+        checkInternal(ctx,false,cb);
+    }
+
+    private static void checkInternal(Context ctx,final boolean manual,
+                                      Callback cb){
         final Context app=ctx.getApplicationContext();
         refreshVersion(app);
         new Thread(()->{
@@ -238,7 +482,12 @@ public class UpdateChecker {
                       .remove("pending_apk_url").remove("pending_release_url");
                 }
                 ed.apply();
-                if(newer) notifyOnce(app,tag);
+                // Manual checks report via their callback message and
+                // must not also fire a system notification (e.g. with
+                // Stay ON). Automatic checks notify only while
+                // auto-check is still ON at this moment (the user may
+                // have toggled it OFF / Stay ON during the fetch).
+                if(newer&&!manual&&autoCheckOn(app)) notifyOnce(app,tag);
                 if(cb!=null) cb.done(true,tag,url,null);
             }catch(Exception e){
                 // No internet etc: stay silent, retry next cycle.
@@ -258,6 +507,7 @@ public class UpdateChecker {
      */
     private static void notifyOnce(Context ctx,String tag){
         if(tag==null||tag.isEmpty()) return;
+        if(!autoCheckOn(ctx)) return; // auto OFF / Stay ON: no alert, not marked
         SharedPreferences sp=Prefs.sp(ctx);
         if(tag.equals(sp.getString("notified_version",""))) return;
         boolean bn=Prefs.bn(ctx);

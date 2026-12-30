@@ -3,30 +3,41 @@ package com.mashrafe.stepcounter;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 
-/** Lock-screen / notification controls for an active run/walk session. */
+/** Lock-screen / notification controls for an active run/walk session,
+ *  plus the session wake alarm entry point.
+ *
+ *  Pause/resume use StepService's shared accounting helpers, so a
+ *  notification pause followed by an in-app resume (or vice versa)
+ *  produces exactly the same _pause_cum / _paused_steps / _paused_ms
+ *  state as doing both in the app. A manual pause here also clears
+ *  the auto-pause mark, so walking again never auto-resumes a session
+ *  the user deliberately paused. */
 public class RunActionReceiver extends BroadcastReceiver {
+    public static final String ACTION_PAUSE=
+            "com.mashrafe.stepcounter.PAUSE_SESSION";
+    public static final String ACTION_RESUME=
+            "com.mashrafe.stepcounter.RESUME_SESSION";
+
     @Override public void onReceive(Context c,Intent i){
-        String action=i.getAction();
+        String action=i==null?null:i.getAction();
         if(action==null) return;
-        SharedPreferences sp=Prefs.sp(c);
-        for(String kind:new String[]{"run","walk"}){
-            long start=sp.getLong(kind+"_start_ts",0);
-            if(start<=0) continue;
-            if(action.equals("com.mashrafe.stepcounter.PAUSE_SESSION")){
-                if(sp.getLong(kind+"_pause_start",0)<=0)
-                    sp.edit().putLong(kind+"_pause_start",System.currentTimeMillis()).apply();
-            }else if(action.equals("com.mashrafe.stepcounter.RESUME_SESSION")){
-                long pauseStart=sp.getLong(kind+"_pause_start",0);
-                if(pauseStart>0){
-                    long paused=sp.getLong(kind+"_paused_ms",0)
-                            +(System.currentTimeMillis()-pauseStart);
-                    sp.edit().putLong(kind+"_paused_ms",paused)
-                            .remove(kind+"_pause_start").apply();
-                }
-            }
+        if(StepService.ACTION_SESSION_WAKE.equals(action)){
+            StepService.handleSessionWake(c);
+            return;
         }
-        StepService.refreshNotification(c);
+        if(!ACTION_PAUSE.equals(action)&&!ACTION_RESUME.equals(action)) return;
+        String kind=StepService.activeSessionKind(c);
+        if(kind!=null){
+            if(ACTION_PAUSE.equals(action))
+                StepService.pauseSessionAccounting(c,kind,false);
+            else
+                StepService.resumeSessionAccounting(c,kind);
+        }
+        // Re-sync GPS (pause removes updates, resume re-adds them if
+        // GPS is on) and refresh the live notification/action label.
+        // Notification-action taps are exempt from background
+        // FGS-start restrictions.
+        StepService.onSessionChanged(c);
     }
 }

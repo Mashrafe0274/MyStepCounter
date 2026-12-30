@@ -1,8 +1,16 @@
 package com.mashrafe.stepcounter;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.location.Address;
 import android.location.Geocoder;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -22,11 +30,14 @@ import java.util.Locale;
  * Only coordinates/city are sent to Open-Meteo for the forecast.
  *
  * Fetching is opt-in: nothing here runs on construction/class load, and
- * fetch() refuses to touch the network until the user has enabled
- * weather (chosen a city, or the UI called setEnabled(true) when the
- * user taps Location/Refresh). The UI must call fetch()/fetchIfStale()
+ * fetch() refuses to touch the network until the user has explicitly
+ * enabled weather (the wx_enabled flag, set by setEnabled(true), by
+ * choosing a city, or by tapping Location). Saved coordinates/city
+ * alone NEVER enable weather. The UI must call fetch()/fetchIfStale()
  * only when the weather card/screen is opened or the user asks — never
- * from Application/Activity onCreate.
+ * from Application/Activity onCreate. setEnabled(false) is the off
+ * toggle at the data layer: it cancels any in-flight fetch/location
+ * request and blocks further fetching until re-enabled.
  */
 public class Weather {
     public interface Callback{ void done(boolean ok,String error); }
@@ -41,21 +52,44 @@ public class Weather {
     private static final double CITY_MATCH_KM=10.0;
 
     // ---- opt-in state -------------------------------------------------
+    // Generation guard: bumped whenever weather is switched OFF, so a
+    // fetch/geocode/location request started before the toggle can no
+    // longer write the cache or report success afterwards.
+    private static long generation=0;
+
     /**
-     * True once the user has opted in to weather. Installs from before
-     * this flag existed count as opted in if they already configured a
-     * city or have stored coordinates (they chose weather back then).
+     * True only if the user explicitly enabled weather. Saved
+     * coordinates or a saved city do NOT count: without the explicit
+     * wx_enabled flag weather is off and nothing is fetched.
      */
     public static boolean isEnabled(Context ctx){
-        android.content.SharedPreferences sp=Prefs.sp(ctx);
-        if(sp.contains("wx_enabled")) return sp.getBoolean("wx_enabled",false);
-        return !sp.getString("wx_city","").isEmpty()
-                || sp.getFloat("wx_lat",0)!=0 || sp.getFloat("wx_lon",0)!=0;
+        return Prefs.sp(ctx).getBoolean("wx_enabled",false);
     }
-    /** Call when the user explicitly enables weather (Location/Refresh
-     *  tap, weather toggle). Choosing a city enables it automatically. */
+
+    /**
+     * Weather on/off toggle (data layer). ON: only records the flag —
+     * fetching still happens only when the UI opens the weather
+     * card/screen or the user asks (fetch/fetchIfStale/
+     * fetchCurrentLocation). OFF: records the flag, cancels any
+     * in-flight fetch and location request (their callbacks get
+     * "weather_disabled" exactly once), and blocks all fetching until
+     * re-enabled. Cached values/city/coordinates are kept so turning
+     * it back on resumes where the user left off.
+     */
     public static void setEnabled(Context ctx,boolean on){
         Prefs.sp(ctx).edit().putBoolean("wx_enabled",on).apply();
+        if(on) return;
+        List<Callback> cbs=new ArrayList<>();
+        LocationRequest loc;
+        synchronized(Weather.class){
+            generation++;
+            cbs.addAll(waiting); waiting.clear();
+            cbs.addAll(pendingWaiting); pendingWaiting.clear();
+            hasPending=false;
+            loc=activeLocation; activeLocation=null;
+        }
+        if(loc!=null) loc.cancel("weather_disabled");
+        for(Callback c:cbs) c.done(false,"weather_disabled");
     }
 
     private static String get(String url) throws Exception{
@@ -77,12 +111,14 @@ public class Weather {
     // re-rendering every second) join the running request instead of
     // starting parallel ones. All joined callbacks are notified.
     private static boolean inFlight=false;
+    private static long inFlightGen=-1;
     private static double inFlightLat,inFlightLon;
     private static final List<Callback> waiting=new ArrayList<>();
     // A fetch for different coordinates (user just changed city) must
     // not join the running request — it runs right after it instead,
     // so the new city's data/coords are never overwritten by the old.
     private static boolean hasPending=false;
+    private static long pendingGen=-1;
     private static double pendingLat,pendingLon;
     private static String pendingPlace;
     private static final List<Callback> pendingWaiting=new ArrayList<>();
@@ -99,19 +135,26 @@ public class Weather {
         if((lat==0&&lon==0)||lat<-90||lat>90||lon<-180||lon>180){
             if(cb!=null) cb.done(false,"no_location"); return;
         }
+        final long gen;
         synchronized(Weather.class){
+            gen=generation;
             if(inFlight){
-                if(Math.abs(lat-inFlightLat)<0.001
+                // Join only a live (same-generation) request for the
+                // same place; a request from before an off/on toggle
+                // is stale, so queue behind it instead of joining it.
+                if(inFlightGen==gen
+                        &&Math.abs(lat-inFlightLat)<0.001
                         &&Math.abs(lon-inFlightLon)<0.001){
                     if(cb!=null) waiting.add(cb);
                 }else{
-                    hasPending=true; pendingLat=lat; pendingLon=lon;
+                    hasPending=true; pendingGen=gen;
+                    pendingLat=lat; pendingLon=lon;
                     pendingPlace=place;
                     if(cb!=null) pendingWaiting.add(cb);
                 }
                 return;
             }
-            inFlight=true; inFlightLat=lat; inFlightLon=lon;
+            inFlight=true; inFlightGen=gen; inFlightLat=lat; inFlightLon=lon;
             if(cb!=null) waiting.add(cb);
         }
         new Thread(()->{
@@ -121,7 +164,10 @@ public class Weather {
                         +String.format(Locale.US,"%.6f",lat)
                         +"&longitude="+String.format(Locale.US,"%.6f",lon)
                         +"&current=temperature_2m,weather_code"
-                        +"&hourly=precipitation_probability&forecast_days=1&timezone=auto";
+                        // 2 days so the current-hour match still works
+                        // if location-local midnight rolls over between
+                        // the request and the response.
+                        +"&hourly=precipitation_probability&forecast_days=2&timezone=auto";
                 JSONObject o=new JSONObject(get(url));
                 JSONObject cur=o.getJSONObject("current");
                 double temp=cur.getDouble("temperature_2m");
@@ -140,23 +186,40 @@ public class Weather {
                     ed.putInt("wx_utc_offset",o.optInt("utc_offset_seconds"));
                 if(o.has("timezone"))
                     ed.putString("wx_timezone",o.optString("timezone",""));
-                ed.apply();
-                ok=true;
+                // Write only if weather was not switched off while
+                // this fetch was running (setEnabled(false) already
+                // notified the waiting callbacks in that case).
+                synchronized(Weather.class){
+                    if(gen==generation&&isEnabled(app)){
+                        ed.apply(); ok=true;
+                    }else{
+                        error="weather_disabled";
+                    }
+                }
             }catch(Exception e){ error=e.getMessage(); }
             List<Callback> cbs;
             boolean runPending; double pLat=0,pLon=0; String pPlace=null;
             List<Callback> pCbs=new ArrayList<>();
             synchronized(Weather.class){
-                inFlight=false;
+                inFlight=false; inFlightGen=-1;
                 cbs=new ArrayList<>(waiting);
                 waiting.clear();
-                runPending=hasPending; hasPending=false;
+                runPending=hasPending&&pendingGen==generation
+                        &&isEnabled(app);
+                if(hasPending&&!runPending){
+                    // Queued before an off toggle: report, don't fetch.
+                    pCbs.addAll(pendingWaiting); pendingWaiting.clear();
+                }
+                hasPending=false;
                 if(runPending){
                     pLat=pendingLat; pLon=pendingLon; pPlace=pendingPlace;
                     pCbs.addAll(pendingWaiting); pendingWaiting.clear();
                 }
             }
             for(Callback c:cbs) c.done(ok,error);
+            if(!runPending){
+                for(Callback c:pCbs) c.done(false,"weather_disabled");
+            }
             if(runPending){
                 final List<Callback> pc=pCbs;
                 fetch(app,pLat,pLon,pPlace,(ok2,err2)->{
@@ -178,10 +241,12 @@ public class Weather {
     public static boolean fetchIfStale(Context ctx,double lat,double lon,
                                        String place,Callback cb){
         if(!isEnabled(ctx)) return false;
+        if((lat==0&&lon==0)||lat<-90||lat>90||lon<-180||lon>180)
+            return false; // no place chosen yet: nothing to fetch
         long now=System.currentTimeMillis();
         long cachedAt=Prefs.sp(ctx).getLong("wx_time",0);
         synchronized(Weather.class){
-            if(inFlight) return false;
+            if(inFlight&&inFlightGen==generation) return false;
             if(cachedAt>0&&now-cachedAt<STALE_MS) return false;
             if(now-lastAutoAttemptAt<AUTO_RETRY_MS) return false;
             lastAutoAttemptAt=now;
@@ -283,11 +348,195 @@ public class Weather {
         return 6371.0*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
     }
 
+    // ---- device location ----------------------------------------------
+    /** Result of {@link #obtainLocation(Context,LocationCallback)}. */
+    public interface LocationCallback{
+        void done(boolean ok,double lat,double lon,boolean approximate,
+                  String error);
+    }
+
+    /** True if either precise or approximate location is granted. */
+    public static boolean hasLocationPermission(Context ctx){
+        return ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    ==PackageManager.PERMISSION_GRANTED
+                ||ctx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    ==PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** True if only approximate (coarse) location was granted. */
+    public static boolean isApproximateOnly(Context ctx){
+        return ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    !=PackageManager.PERMISSION_GRANTED
+                &&ctx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    ==PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static final long LOCATION_FRESH_MS=15*60_000L;
+    private static final long LOCATION_FALLBACK_MS=6*3600_000L;
+    private static final long LOCATION_TIMEOUT_MS=15_000L;
+    private static LocationRequest activeLocation=null;
+
+    /** One in-flight one-shot location request; callback exactly once. */
+    private static class LocationRequest implements LocationListener{
+        final Context app;
+        final LocationManager lm;
+        final LocationCallback cb;
+        final boolean approximate;
+        final Handler handler=new Handler(Looper.getMainLooper());
+        final java.util.concurrent.atomic.AtomicBoolean done=
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        Location fallback=null; // best last-known, used on timeout
+
+        LocationRequest(Context app,LocationManager lm,
+                        LocationCallback cb,boolean approximate){
+            this.app=app; this.lm=lm; this.cb=cb;
+            this.approximate=approximate;
+        }
+        void finish(boolean ok,double lat,double lon,String error){
+            if(!done.compareAndSet(false,true)) return;
+            handler.removeCallbacksAndMessages(null);
+            try{ lm.removeUpdates(this); }catch(Exception ignored){}
+            synchronized(Weather.class){
+                if(activeLocation==this) activeLocation=null;
+            }
+            if(cb!=null) cb.done(ok,lat,lon,approximate,error);
+        }
+        void cancel(String error){ finish(false,0,0,error); }
+        @Override public void onLocationChanged(Location loc){
+            if(loc!=null) finish(true,loc.getLatitude(),loc.getLongitude(),null);
+        }
+        @Override public void onStatusChanged(String p,int s,Bundle b){}
+        @Override public void onProviderEnabled(String p){}
+        @Override public void onProviderDisabled(String p){}
+    }
+
+    /**
+     * Actually obtain the device location. Call ONLY with location
+     * permission already granted (precise or approximate — both are
+     * handled: approximate uses network/passive providers, never GPS,
+     * which would throw with coarse-only permission). A fresh
+     * last-known fix (under 15 minutes) is used at once; otherwise a
+     * one-shot update is requested from every usable provider and the
+     * first fix wins, with a 15-second timeout falling back to a
+     * recent last-known fix. Callback exactly once: on the main
+     * thread, or synchronously on the calling thread for a fresh
+     * last-known fix / immediate error. Errors: "no_permission",
+     * "location_off" (device
+     * location switched off), "location_unavailable".
+     * This only locates; it does not enable weather or fetch.
+     */
+    public static void obtainLocation(Context ctx,LocationCallback cb){
+        final Context app=ctx.getApplicationContext();
+        if(!hasLocationPermission(app)){
+            if(cb!=null) cb.done(false,0,0,false,"no_permission");
+            return;
+        }
+        boolean fine=app.checkSelfPermission(
+                Manifest.permission.ACCESS_FINE_LOCATION)
+                ==PackageManager.PERMISSION_GRANTED;
+        LocationManager lm=(LocationManager)
+                app.getSystemService(Context.LOCATION_SERVICE);
+        if(lm==null){
+            if(cb!=null) cb.done(false,0,0,!fine,"location_unavailable");
+            return;
+        }
+        // GPS needs precise permission; network/passive work with
+        // approximate too, which is plenty for weather.
+        String[] providers=fine
+                ?new String[]{LocationManager.GPS_PROVIDER,
+                        LocationManager.NETWORK_PROVIDER,
+                        LocationManager.PASSIVE_PROVIDER}
+                :new String[]{LocationManager.NETWORK_PROVIDER,
+                        LocationManager.PASSIVE_PROVIDER};
+        long now=System.currentTimeMillis();
+        Location best=null;
+        for(String p:providers){
+            try{
+                Location loc=lm.getLastKnownLocation(p);
+                if(loc!=null&&(best==null||loc.getTime()>best.getTime()))
+                    best=loc;
+            }catch(Exception ignored){} // provider absent / no access
+        }
+        if(best!=null&&now-best.getTime()<=LOCATION_FRESH_MS){
+            if(cb!=null) cb.done(true,best.getLatitude(),
+                    best.getLongitude(),!fine,null);
+            return;
+        }
+        final LocationRequest req=new LocationRequest(app,lm,cb,!fine);
+        if(best!=null&&now-best.getTime()<=LOCATION_FALLBACK_MS)
+            req.fallback=best;
+        boolean anyProvider=false;
+        for(String p:providers){
+            try{
+                if(!lm.isProviderEnabled(p)) continue;
+                lm.requestLocationUpdates(p,0,0,req,Looper.getMainLooper());
+                anyProvider=true;
+            }catch(Exception ignored){}
+        }
+        if(!anyProvider){
+            if(req.fallback!=null){
+                if(cb!=null) cb.done(true,req.fallback.getLatitude(),
+                        req.fallback.getLongitude(),!fine,null);
+            }else if(cb!=null){
+                cb.done(false,0,0,!fine,"location_off");
+            }
+            return;
+        }
+        LocationRequest previous;
+        synchronized(Weather.class){
+            previous=activeLocation; activeLocation=req;
+        }
+        if(previous!=null) previous.cancel("superseded");
+        req.handler.postDelayed(()->{
+            if(req.fallback!=null)
+                req.finish(true,req.fallback.getLatitude(),
+                        req.fallback.getLongitude(),null);
+            else
+                req.finish(false,0,0,"location_unavailable");
+        },LOCATION_TIMEOUT_MS);
+    }
+
+    /**
+     * Location-button action: obtain the device location (permission
+     * must already be granted, precise or approximate), store it, and
+     * fetch weather for it. This explicit user action enables weather.
+     * The stored city name is NOT trusted for the new coordinates —
+     * fetch() reverse-geocodes or clears it if it no longer matches.
+     * Callback exactly once; thread varies (main for permission/
+     * location errors, background for the fetch) — post to a Handler
+     * before touching UI. Errors as in obtainLocation, plus fetch
+     * errors and "weather_disabled" if switched off mid-request.
+     */
+    public static void fetchCurrentLocation(Context ctx,final Callback cb){
+        final Context app=ctx.getApplicationContext();
+        if(!hasLocationPermission(app)){
+            if(cb!=null) cb.done(false,"no_permission");
+            return;
+        }
+        setEnabled(app,true);
+        obtainLocation(app,(ok,lat,lon,approximate,error)->{
+            if(!ok){ if(cb!=null) cb.done(false,error); return; }
+            if(!isEnabled(app)){ // toggled off while locating
+                if(cb!=null) cb.done(false,"weather_disabled");
+                return;
+            }
+            Prefs.sp(app).edit()
+                    .putFloat("wx_lat",(float)lat)
+                    .putFloat("wx_lon",(float)lon)
+                    .putBoolean("wx_location_approx",approximate)
+                    .putLong("wx_location_time",System.currentTimeMillis())
+                    .apply();
+            fetch(app,lat,lon,"",cb);
+        });
+    }
+
     /** User explicitly typed a city: this enables weather. */
     public static void geocodeCity(Context ctx,String city,Callback cb){
         final Context app=ctx.getApplicationContext();
         final String query=city==null?"":city.trim();
         if(query.isEmpty()){ if(cb!=null) cb.done(false,"not_found"); return; }
+        final long gen;
+        synchronized(Weather.class){ gen=generation; }
         new Thread(()->{
             try{
                 String url="https://geocoding-api.open-meteo.com/v1/search?name="
@@ -300,6 +549,14 @@ public class Weather {
                 JSONObject r=results.getJSONObject(0);
                 double lat=r.getDouble("latitude"), lon=r.getDouble("longitude");
                 String name=r.optString("name",query);
+                synchronized(Weather.class){
+                    if(gen!=generation){
+                        // Switched off while looking the city up:
+                        // the off toggle wins, do not re-enable.
+                        if(cb!=null) cb.done(false,"weather_disabled");
+                        return;
+                    }
+                }
                 Prefs.sp(app).edit()
                         .putBoolean("wx_enabled",true)
                         .putFloat("wx_lat",(float)lat).putFloat("wx_lon",(float)lon)
@@ -311,9 +568,9 @@ public class Weather {
         }).start();
     }
 
-    // Condition text uses only long-supported emoji (no variation
-    // selectors, no newer weather glyphs): the previous 🌫️/🌡️/⛈️-style
-    // sequences rendered as a broken � box on some phones/fonts.
+    // Condition text uses only long-supported single-codepoint emoji
+    // (no variation selectors, no newer weather glyphs): multi-part
+    // emoji sequences rendered as a broken box on some phones/fonts.
     public static String conditionBn(int code){
         if(code==0) return "☀ পরিষ্কার আকাশ";
         if(code==1||code==2) return "⛅ হালকা মেঘ";
