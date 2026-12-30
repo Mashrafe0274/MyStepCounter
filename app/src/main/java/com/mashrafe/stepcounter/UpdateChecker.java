@@ -11,15 +11,15 @@ import java.net.URL;
 
 /**
  * Update check via GitHub Releases.
- * TODO(Mashrafe): set these to your GitHub username and repo name, e.g.
- * GITHUB_OWNER = "your-username"; GITHUB_REPO = "my-step-counter";
- * Until then the app honestly says the update source is not set up yet.
+ * Repo: https://github.com/Mashrafe0274/MyStepCounter
+ * Publishing a GitHub Release with a newer tag (e.g. v1.1) makes the
+ * app offer that update.
  * Internet is used ONLY here (checking/downloading updates). Step counting
  * and all user data stay fully offline on the phone.
  */
 public class UpdateChecker {
-    public static final String GITHUB_OWNER="OWNER";
-    public static final String GITHUB_REPO="REPO";
+    public static final String GITHUB_OWNER="Mashrafe0274";
+    public static final String GITHUB_REPO="MyStepCounter";
     public static final String CURRENT_VERSION="1.0";
 
     public static boolean configured(){

@@ -60,7 +60,7 @@ Signing: `debug.keystore` (প্রথম build-এ তৈরি হয়, pro
 
 ## Update চালু করা / Enabling updates
 
-`app/src/main/java/com/mashrafe/stepcounter/UpdateChecker.java`-তে `GITHUB_OWNER` আর `GITHUB_REPO` নিজের GitHub username ও repo নাম বসান। তারপর GitHub-এ Release তৈরি করলেই (tag যেমন `v1.1`) অ্যাপ Update খুঁজে পাবে।
+Update check চালু আছে: repo [Mashrafe0274/MyStepCounter](https://github.com/Mashrafe0274/MyStepCounter)। GitHub-এ নতুন Release তৈরি করলেই (tag যেমন `v1.1`) অ্যাপ Update খুঁজে পাবে।
 
 ## Tech
 
