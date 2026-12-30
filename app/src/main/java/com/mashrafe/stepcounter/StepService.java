@@ -371,7 +371,7 @@ public class StepService extends Service implements SensorEventListener {
         long now=System.currentTimeMillis();
         if(now-lastBadgeCheckAt>60_000){ lastBadgeCheckAt=now; checkBadges(this); }
         updateLiveNotification(false);
-        if(now-lastWidgetAt>30_000){ lastWidgetAt=now; StepWidget.updateAll(this); }
+        StepWidget.updateAll(this); // widget throttles itself (15s + trailing)
     }
 
     private void checkGoal(String date,int total){

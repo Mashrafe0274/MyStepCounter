@@ -43,6 +43,7 @@ public static String backupJson(android.content.Context ctx){
             JSONObject o=new JSONObject();
             o.put("date",d.date); o.put("steps",d.steps); o.put("walk",d.walk);
             o.put("run",d.run); o.put("active",d.activeMin);
+                o.put("active_sec",d.activeSec); o.put("goal",d.goal); o.put("goal_met",d.goalMet);
             JSONArray hours=new JSONArray();
             for(int h:Db.get(ctx).hourly(d.date)) hours.put(h);
             o.put("hours",hours);

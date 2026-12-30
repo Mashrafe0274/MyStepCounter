@@ -178,8 +178,7 @@ public class MainActivity extends Activity {
     }
     void enableCounting(){
         if(activityPermOk()){
-            sp().edit().putBoolean("counting_enabled",true).apply();
-            try{ StepService.start(this); }catch(Exception ignored){}
+            StepService.setEnabled(this,true);
             Toast.makeText(this,t("✅ Step গোনা চালু আছে।","✅ Step counting is on."),
                     Toast.LENGTH_SHORT).show();
             render();
@@ -209,8 +208,7 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(rc,p,g);
         boolean granted=g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED;
         if(granted&&rc==7){
-            sp().edit().putBoolean("counting_enabled",true).apply();
-            try{ StepService.start(this); }catch(Exception ignored){}
+            StepService.setEnabled(this,true);
             Toast.makeText(this,t("✅ Step গোনা চালু হয়েছে।","✅ Step counting enabled."),Toast.LENGTH_SHORT).show();
         }else if(granted&&rc==8){
             Toast.makeText(this,t("✅ Notification চালু হয়েছে।","✅ Notifications enabled."),Toast.LENGTH_SHORT).show();
@@ -783,7 +781,7 @@ public class MainActivity extends Activity {
         root.addView(tv(greeting(),22,true,TEXT));
         root.addView(tv(t("আজকের Step, Goal আর সব হিসাব এক জায়গায়","Today's steps, goal and stats in one place"),13.5f,false,MUTED));
         gap(root,12);
-        if(!activityPermOk()||!sp().getBoolean("counting_enabled",false)){
+        if(!StepService.canCount(this)){
             LinearLayout enableCard=card(root);
             enableCard.addView(tv(t("👣 Step গোনা এখনো চালু হয়নি","👣 Step counting is not on yet"),16,true,TEXT));
             gap(enableCard,5);
@@ -1461,7 +1459,7 @@ public class MainActivity extends Activity {
             }));
         settingRow(e,"🎯","Daily Goal","",fmtInt(Prefs.goal(this))+" Steps",()->
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
-                try{ int g=Integer.parseInt(v); if(g>=100&&g<=100000){ sp().edit().putInt("goal",g).apply(); Db.get(this).recordGoal(Db.today(),g); StepWidget.updateAll(this); render(); }
+                try{ int g=Integer.parseInt(v); if(g>=100&&g<=100000){ Prefs.setGoal(this,g); StepWidget.updateAll(this); render(); }
                     else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
                 catch(Exception ex){ badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
             }));
@@ -2347,7 +2345,7 @@ public class MainActivity extends Activity {
         settingRow(cn,"🎯","Daily Goal","",fmtInt(Prefs.goal(this))+" Steps",()->
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
                 try{ int gv=Integer.parseInt(v); if(gv>=100&&gv<=100000){
-                    sp().edit().putInt("goal",gv).apply(); Db.get(this).recordGoal(Db.today(),gv); StepWidget.updateAll(this); render(); }
+                    Prefs.setGoal(this,gv); StepWidget.updateAll(this); render(); }
                     else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
                 catch(Exception ex){ badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
             }));
@@ -2703,6 +2701,9 @@ public class MainActivity extends Activity {
                     JSONObject o=days.getJSONObject(i);
                     Db.Day incoming=new Db.Day(o.getString("date"),o.optInt("steps"),
                             o.optInt("walk"),o.optInt("run"),o.optInt("active"));
+                    incoming.activeSec=o.optDouble("active_sec",0);
+                    incoming.goal=o.optInt("goal",0);
+                    incoming.goalMet=o.optBoolean("goal_met",false);
                     Db.Day existing=Db.get(this).day(incoming.date);
                     if(existing.steps>incoming.steps) continue;
                     int[] hours=null;
@@ -3006,6 +3007,14 @@ public class MainActivity extends Activity {
         c.addView(tv("Reminders",17.5f,true,TEXT));
         gap(c,4);
         c.addView(tv(t("Reminder ফোনেই আসবে, internet লাগবে না।","Reminders arrive on your phone, no internet needed."),12,false,MUTED));
+        if(Reminders.needsPermissionPrompt(this)){
+            LinearLayout warn=card(root);
+            warn.addView(tv("⚠️ "+Reminders.deliveryWarning(this),13,true,TEXT));
+            gap(warn,8);
+            Button wb=btn(t("🔔 Notification চালু করুন","🔔 Enable notifications"),true);
+            wb.setOnClickListener(v->enableNotifications());
+            warn.addView(wb,lpW());
+        }
         boolean walkOn=sp().getBoolean("rem_walk_on",false);
         int wh=sp().getInt("rem_walk_h",7), wm=sp().getInt("rem_walk_m",0);
         toggleRow(c,"👣",t("হাঁটার Reminder","Walk Reminder"),
@@ -3432,6 +3441,11 @@ public class MainActivity extends Activity {
 
     // ---------- WEATHER CARD ----------
     void addWeatherCard(LinearLayout root){
+        // Refresh only when the weather feature is shown and enabled.
+        float wlat=sp().getFloat("wx_lat",0), wlon=sp().getFloat("wx_lon",0);
+        if(Weather.isEnabled(this)&&(wlat!=0||wlon!=0))
+            Weather.fetchIfStale(this,wlat,wlon,sp().getString("wx_city",""),
+                    (ok,err)->handler.post(this::render));
         LinearLayout c=card(root);
         long wxTime=sp().getLong("wx_time",0);
         LinearLayout head=row();
@@ -4596,7 +4610,7 @@ public class MainActivity extends Activity {
                 }));
         settingRow(c,"🎯","Daily Goal","Steps",fmtInt(Prefs.goal(this)),()->
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
-                try{ int g=Integer.parseInt(v); if(g>=1000&&g<=100000){ sp().edit().putInt("goal",g).apply(); render(); }
+                try{ int g=Integer.parseInt(v); if(g>=1000&&g<=100000){ Prefs.setGoal(this,g); render(); }
                     else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
                 catch(Exception ex){ badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
             }));
