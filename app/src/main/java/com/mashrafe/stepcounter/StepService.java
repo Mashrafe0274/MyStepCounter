@@ -289,6 +289,11 @@ public class StepService extends Service implements SensorEventListener {
         pauseSessionAccounting(c,kind,false);
         onSessionChanged(c);
     }
+    /** Auto-pause (no movement): marks auto so auto-resume can fire. */
+    public static void autoPauseSession(Context c,String kind){
+        pauseSessionAccounting(c,kind,true);
+        onSessionChanged(c);
+    }
     /** Manual resume (in-app button should call this). */
     public static void resumeSession(Context c,String kind){
         resumeSessionAccounting(c,kind);
@@ -1473,15 +1478,20 @@ public class StepService extends Service implements SensorEventListener {
                 for(String s:savedInApp.split(",")) inApp.add(s);
             for(String id:earned){
                 if(notified.contains(id)) continue;
-                // Permission missing now: keep it un-notified so granting
-                // Notifications later still delivers the system alert.
-                if(sysOk) notified.add(id);
-                if(inApp.contains(id)) continue;
-                inApp.add(id);
+                String name0=badgeName(id,bn);
+                if(!inApp.contains(id)){
+                    inApp.add(id);
+                    Db.get(c).addNotif(bn?"🏅 নতুন Badge অর্জন হয়েছে!":"🏅 New badge earned!",
+                        name0+(bn?" — আলহামদুলিল্লাহ!":" — well done!"));
+                }
+                // Permission missing: do NOT mark notified and do not
+                // attempt a system notification; granting permission
+                // later must still deliver it.
+                if(!sysOk) continue;
+                notified.add(id);
                 String name=badgeName(id,bn);
                 String title=bn?"🏅 নতুন Badge অর্জন হয়েছে!":"🏅 New badge earned!";
                 String body=bn?(name+" — আলহামদুলিল্লাহ!"):(name+" — well done!");
-                Db.get(c).addNotif(title,body);
                 NotificationManager nm=(NotificationManager)c.getSystemService(NOTIFICATION_SERVICE);
                 if(nm!=null){
                     nm.createNotificationChannel(new NotificationChannel(

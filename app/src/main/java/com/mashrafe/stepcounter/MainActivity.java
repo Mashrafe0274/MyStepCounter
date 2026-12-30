@@ -69,12 +69,16 @@ public class MainActivity extends Activity {
     String histTab="7";
     boolean expandPrivacy=false, expandAbout=false, expandDesign=false, drawerOpen=false;
     String searchQuery="";
+    // Food List state survives detail visits (search/category/depth).
+    String foodListQuery="", foodListCat="";
+    int foodListShown=0;
     // Edit Details draft state is declared with the form code below.
     final Handler handler=new Handler(Looper.getMainLooper());
     boolean resumed=false;
     boolean refreshChain=false;
     boolean themeDark=true;
     boolean searchFocus=false;
+    int searchSel=-1;
     int metronomeGen=0, breathingGen=0;
     // Performance caches (v1.8): density/text-scale/typefaces/avatar are
     // read/decoded once, not for every TextView and every render.
@@ -94,7 +98,11 @@ public class MainActivity extends Activity {
         return Math.round(v*cachedDensity); }
     float ts(float v){ return v*cachedTextScale; }
 
+    String uiCacheKey="";
     void refreshUiCache(){
+        String key=Prefs.textScale(this)+"|"+sp().getString("font","sans");
+        if(key.equals(uiCacheKey)&&fontNormal!=null) return;
+        uiCacheKey=key;
         cachedDensity=getResources().getDisplayMetrics().density;
         cachedTextScale=Prefs.textScale(this);
         String fam=sp().getString("font","sans");
@@ -174,6 +182,10 @@ public class MainActivity extends Activity {
         }
     }
     void checkBadges(){ StepService.checkBadges(this); }
+    @Override protected void onDestroy(){
+        handler.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
     @Override protected void onPause(){
         super.onPause(); resumed=false;
         stopMetronome(); breathingGen++;
@@ -400,6 +412,9 @@ public class MainActivity extends Activity {
     int curScroll(){ return currentSv!=null?currentSv.getScrollY():0; }
     void go(String s){ go(s,""); }
     void go(String s,String p){
+        if(screen.equals("editdetails")&&editDirty()&&!s.equals("editdetails")){
+            confirmLeaveEditDetails(()->{ clearEditDraft(); go(s,p); }); return;
+        }
         if(!s.equals("running")&&!s.equals("walking")) stopMetronome();
         if(!s.equals("guides")) breathingGen++;
         if(screen.equals(s)&&param.equals(p)) { render(); return; }
@@ -409,6 +424,8 @@ public class MainActivity extends Activity {
         screen=s; param=p; pendingAnim=true; pendingScroll=0; render();
     }
     void goRoot(String s){
+        if(screen.equals("setup")&&!s.equals("setup"))
+            sp().edit().putBoolean("setup_done",true).apply();
         if(screen.equals("editdetails")&&editDirty()&&!s.equals("editdetails")){
             confirmLeaveEditDetails(()->{ clearEditDraft(); goRoot(s); }); return;
         }
@@ -1682,7 +1699,7 @@ public class MainActivity extends Activity {
                 days+"-Day Goal Streak",
                 "টানা "+bnNum(String.valueOf(days))+" দিন Daily Goal পূরণ করুন।",
                 "Meet your daily goal "+days+" days in a row.",
-                days,Math.min(best,days));
+                days,Math.min(streak,days));
             b.earnedFlag=earnedIds.contains(b.id);
             Long at=earnedDates.get(b.id);
             b.earnedAt=at==null?0:at;
@@ -1795,7 +1812,7 @@ public class MainActivity extends Activity {
         desc.setGravity(Gravity.CENTER);
         c.addView(desc);
         gap(c,12);
-        int pct=found.target>0?(int)Math.min(100,found.current*100/found.target):0;
+        int pct=found.earned()?100:(found.target>0?(int)Math.min(100,found.current*100/found.target):0);
         c.addView(tv(fmtInt(Math.min(found.current,found.target))+" / "+fmtInt(found.target)+" ("+pct+"%)",15,true,ACCENT2));
         gap(c,8);
         long remain=Math.max(0,found.target-found.current);
@@ -2211,7 +2228,7 @@ public class MainActivity extends Activity {
         gap(c,6);
         float h=Prefs.heightCm(this), w=Prefs.weightKg(this);
         int age=sp().getInt("age",0);
-        boolean hSet=sp().getBoolean("height_set",false), wSet=sp().getBoolean("weight_set",false);
+        boolean hSet=Prefs.isHeightSet(this), wSet=Prefs.isWeightSet(this);
         String sex0=sp().getString("sex","");
         if(!hSet||!wSet){
             c.addView(tv(t("BMI চার্ট দেখতে এই তথ্যগুলো বসান:","To see your BMI chart, fill in:"),13,true,TEXT));
@@ -2286,11 +2303,11 @@ public class MainActivity extends Activity {
         c.addView(tv(t("BMI মানে Height অনুযায়ী ওজন ঠিক আছে কিনা তার একটা ধারণা।",
                 "BMI gives an idea whether weight fits your height."),12,false,MUTED));
         gap(c,10);
-        if(age<=0||sex.isEmpty()){
+        if(age<6||age>119||!(sex.equals("male")||sex.equals("female"))){
             c.addView(tv(t("BMR ও প্রতিদিনের ক্যালোরি (TDEE) দেখতে বসান:","To see BMR & daily calories (TDEE), fill in:"),13,true,TEXT));
             gap(c,6);
-            if(age<=0) c.addView(tv("⬜ "+t("বয়স (Age) — বসানো হয়নি","Age — not set"),13,false,TEXT));
-            if(sex.isEmpty()) c.addView(tv("⬜ "+t("লিঙ্গ (Sex) — বসানো হয়নি","Sex — not set"),13,false,TEXT));
+            if(age<6||age>119) c.addView(tv("⬜ "+t("বয়স (Age) — বসানো হয়নি","Age — not set"),13,false,TEXT));
+            if(!(sex.equals("male")||sex.equals("female"))) c.addView(tv("⬜ "+t("লিঙ্গ (Sex) — বসানো হয়নি","Sex — not set"),13,false,TEXT));
             gap(c,10);
             Button fill2=btn(t("✏️ তথ্য বসান","✏️ Fill in details"),true);
             fill2.setOnClickListener(v->go("editdetails"));
@@ -2628,7 +2645,7 @@ public class MainActivity extends Activity {
                 if(q.equals(searchQuery)) return;
                 handler.removeCallbacksAndMessages("searchtype");
                 handler.postDelayed(()->{
-                    searchQuery=q; searchFocus=true; render();
+                    searchQuery=q; searchFocus=true; searchSel=et.getSelectionStart(); render();
                 },"searchtype",350);
             }
         });
@@ -2637,7 +2654,7 @@ public class MainActivity extends Activity {
             searchFocus=false;
             et.post(()->{
                 et.requestFocus();
-                et.setSelection(et.getText().length());
+                et.setSelection(searchSel>=0?Math.min(searchSel,et.getText().length()):et.getText().length());
                 android.view.inputmethod.InputMethodManager imm=
                     (android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
                 if(imm!=null) imm.showSoftInput(et,
@@ -2687,7 +2704,24 @@ public class MainActivity extends Activity {
             for(String w:words) if(!hay.contains(w)){ ok=false; break; }
             if(ok) results.add(item);
         }
-        if(results.isEmpty()){
+        // Foods are searchable too (Bangla/English/scientific, fuzzy).
+        java.util.List<String[]> foodHits=new ArrayList<>();
+        if(searchQuery.trim().length()>=2){
+            FoodSearch.Prepared pq=FoodSearch.prepare(searchQuery.trim());
+            java.util.List<int[]> scored=new ArrayList<>();
+            for(int i=0;i<FoodData.ITEMS.length;i++){
+                String[] f=FoodData.ITEMS[i];
+                int r=FoodSearch.rank(pq,f[1],f[2],f[3]);
+                if(r!=FoodSearch.NO_MATCH&&r<4000) scored.add(new int[]{r,i});
+            }
+            scored.sort((x,y)->x[0]!=y[0]?Integer.compare(x[0],y[0]):Integer.compare(x[1],y[1]));
+            for(int i=0;i<Math.min(10,scored.size());i++)
+                foodHits.add(FoodData.ITEMS[scored.get(i)[1]]);
+        }
+        if(results.isEmpty()&&foodHits.isEmpty()){
+            // handled by empty state above via results check below
+        }
+        if(results.isEmpty()&&foodHits.isEmpty()){
             LinearLayout ec=card(root);
             ec.setGravity(Gravity.CENTER_HORIZONTAL);
             gap(ec,8);
@@ -2707,8 +2741,29 @@ public class MainActivity extends Activity {
             gap(ec,4);
             return;
         }
-        root.addView(tv(t("ফলাফল: ","Results: ")+bnNum(String.valueOf(results.size())),13,true,MUTED));
+        root.addView(tv(t("ফলাফল: ","Results: ")+bnNum(String.valueOf(results.size()+foodHits.size())),13,true,MUTED));
         gap(root,8);
+        if(!foodHits.isEmpty()){
+            root.addView(tv(t("🍽️ খাবার","🍽️ Foods"),13.5f,true,ACCENT2));
+            gap(root,6);
+            for(String[] f:foodHits){
+                LinearLayout r=card(root);
+                LinearLayout line=row();
+                TextView ic=tv(FoodList.foodEmoji(f),18,false,TEXT);
+                ic.setGravity(Gravity.CENTER);
+                ic.setLayoutParams(lp(dp(46),dp(46)));
+                ic.setBackground(roundBg(iconBg(),BORDER,999));
+                line.addView(ic); gapH(line,11);
+                LinearLayout mid=col();
+                mid.addView(tv(bn()?f[1]:f[2],15,true,TEXT));
+                mid.addView(tv((bn()?f[2]:f[1])+" • "+bnNum(f[6])+" kcal",11.5f,false,MUTED));
+                line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
+                line.addView(tv("›",19,false,MUTED));
+                r.addView(line);
+                final String bnName=f[1];
+                r.setOnClickListener(v->{ saveRecentSearch(searchQuery); go("fooddetail",bnName); });
+            }
+        }
         String[][] groups={
             {"screen",t("📱 স্ক্রিন","📱 Screens")},
             {"settings",t("⚙️ Settings","⚙️ Settings")},
@@ -3556,9 +3611,12 @@ public class MainActivity extends Activity {
             JSONObject profile=root.optJSONObject("profile");
             if(profile!=null){
                 SharedPreferences.Editor ed=sp().edit();
-                if(profile.has("name")) ed.putString("name",profile.optString("name",""));
-                if(profile.has("age")) ed.putInt("age",profile.optInt("age",0));
-                if(profile.has("sex")) ed.putString("sex",profile.optString("sex",""));
+                if(profile.has("name")&&!profile.optString("name","").trim().isEmpty())
+                    ed.putString("name",profile.optString("name",""));
+                int rAge=profile.optInt("age",0);
+                if(rAge>=6&&rAge<=119) ed.putInt("age",rAge);
+                String rSex=profile.optString("sex","");
+                if(rSex.equals("male")||rSex.equals("female")) ed.putString("sex",rSex);
                 if(profile.has("height_set")){
                     ed.putBoolean("height_set",profile.optBoolean("height_set"));
                     if(profile.optBoolean("height_set"))
@@ -3582,6 +3640,10 @@ public class MainActivity extends Activity {
                     .remove("last_raw").remove("last_seen_wall")
                     .remove("last_seen_elapsed").apply();
             Prefs.clearCadence(this);
+            // Refresh every scheduler with restored settings.
+            try{ Reminders.scheduleAll(this); }catch(Exception ignored){}
+            try{ UpdateChecker.scheduleBackground(this); }catch(Exception ignored){}
+            try{ BackupUtil.schedule(this); }catch(Exception ignored){}
             Db.get(this).refreshEarnedBadges(Prefs.goal(this));
             checkBadges();
             StepWidget.updateAllNow(this);
@@ -3611,7 +3673,7 @@ public class MainActivity extends Activity {
                         "Backup could not be created — nothing was saved."),Toast.LENGTH_LONG).show();
                 return;
             }
-            try(OutputStream os=getContentResolver().openOutputStream(uri)){
+            try(OutputStream os=getContentResolver().openOutputStream(uri,"wt")){
                 if(os==null) throw new Exception("no stream");
                 os.write(json.getBytes("UTF-8"));
                 sp().edit().putLong("last_backup_at",System.currentTimeMillis()).apply();
@@ -3635,7 +3697,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this,t("এই ফাইল থেকে Backup আনা যায়নি।","Could not import this file."),Toast.LENGTH_LONG).show();
             }
         }else if(req==44){
-            try(OutputStream os=getContentResolver().openOutputStream(uri)){
+            try(OutputStream os=getContentResolver().openOutputStream(uri,"wt")){
                 os.write(buildRunsExport(pendingExportGpx).getBytes("UTF-8"));
                 Toast.makeText(this,t("✅ Export সেভ হয়েছে।","✅ Export saved."),Toast.LENGTH_SHORT).show();
             }catch(Exception e){
@@ -4612,18 +4674,20 @@ public class MainActivity extends Activity {
             double distM=Prefs.distanceM(this,sessionSteps);
             // auto-pause / auto-resume
             if(sp().getBoolean("auto_pause",false)){
-                int lastStepsSeen=sp().getInt(kind+"_autopause_steps",-1);
+                // Track cumulative steps: sessionSteps is frozen while
+                // paused, so it can never signal auto-resume.
+                long cumNow=cumulativeSteps();
+                long lastStepsSeen=sp().getLong(kind+"_autopause_cum",-1);
                 long lastChange=sp().getLong(kind+"_autopause_at",System.currentTimeMillis());
-                if(sessionSteps!=lastStepsSeen){
-                    sp().edit().putInt(kind+"_autopause_steps",sessionSteps)
+                if(cumNow!=lastStepsSeen){
+                    sp().edit().putLong(kind+"_autopause_cum",cumNow)
                             .putLong(kind+"_autopause_at",System.currentTimeMillis()).apply();
                     if(paused&&sp().getBoolean(kind+"_auto_paused",false)){
                         sp().edit().putBoolean(kind+"_auto_paused",false).apply();
                         resumeSession(kind); paused=false;
                     }
                 }else if(!paused&&System.currentTimeMillis()-lastChange>15000){
-                    sp().edit().putBoolean(kind+"_auto_paused",true).apply();
-                    pauseSession(kind); paused=true;
+                    StepService.autoPauseSession(this,kind); paused=true;
                 }
             }
             sessionTick(kind,sessionSteps,distM,elapsedSec);
@@ -5373,7 +5437,7 @@ public class MainActivity extends Activity {
                 values.put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/png");
                 uri=getContentResolver().insert(
                         android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
-                if(uri!=null) try(java.io.OutputStream out=getContentResolver().openOutputStream(uri)){
+                if(uri!=null) try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
                     bmp.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
                 }
             }catch(Exception ignored){ uri=null; }
@@ -5559,6 +5623,7 @@ public class MainActivity extends Activity {
         afterSplash();
     }
     void afterSplash(){
+        if(isFinishing()||isDestroyed()) return;
         if(!sp().getBoolean("setup_done",false)){
             // true first open: Setup once
             if(sp().getLong("first_open_at",0)==0)
@@ -5931,7 +5996,7 @@ public class MainActivity extends Activity {
         Button done=btn(t("✅ শুরু করুন","✅ Get Started"),true);
         done.setOnClickListener(v->{
             sp().edit().putBoolean("setup_done",true).apply();
-            go("home");
+            goRoot("home");
             handler.postDelayed(this::maybeAutoAskActivityPermission,600);
         });
         c.addView(done,lpW());
@@ -5939,7 +6004,7 @@ public class MainActivity extends Activity {
         Button skip=btn(t("পরে বসাবো","Set up later"),false);
         skip.setOnClickListener(v->{
             sp().edit().putBoolean("setup_done",true).apply();
-            go("home");
+            goRoot("home");
             handler.postDelayed(this::maybeAutoAskActivityPermission,600);
         });
         c.addView(skip,lpW());
@@ -6257,9 +6322,11 @@ public class MainActivity extends Activity {
     /** Returns Bangla error reason, or null if the APK is safe to install. */
     String verifyApk(java.io.File file){
         try{
+            int sigFlag=Build.VERSION.SDK_INT>=28
+                    ?android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                    :android.content.pm.PackageManager.GET_SIGNATURES;
             android.content.pm.PackageInfo archive=getPackageManager()
-                    .getPackageArchiveInfo(file.getAbsolutePath(),
-                            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+                    .getPackageArchiveInfo(file.getAbsolutePath(),sigFlag);
             if(archive==null)
                 return t("ফাইলটি ঠিক নেই (নষ্ট বা অসম্পূর্ণ)। Install করা হবে না।",
                         "The file is invalid/corrupt. Not installing.");
@@ -6267,24 +6334,34 @@ public class MainActivity extends Activity {
                 return t("এটি অন্য অ্যাপের ফাইল। Install করা হবে না।",
                         "This file is for a different app. Not installing.");
             android.content.pm.PackageInfo installed=getPackageManager()
-                    .getPackageInfo(getPackageName(),
-                            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
-            long newCode=archive.getLongVersionCode();
-            long curCode=installed.getLongVersionCode();
+                    .getPackageInfo(getPackageName(),sigFlag);
+            long newCode=Build.VERSION.SDK_INT>=28?archive.getLongVersionCode():archive.versionCode;
+            long curCode=Build.VERSION.SDK_INT>=28?installed.getLongVersionCode():installed.versionCode;
             if(newCode<=curCode)
                 return t("এই version নতুন নয়। Install করা হবে না।",
                         "This version is not newer. Not installing.");
             java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
             java.util.Set<String> newSigs=new java.util.HashSet<>();
-            if(archive.signingInfo!=null)
-                for(android.content.pm.Signature sig:archive.signingInfo.getApkContentsSigners())
-                    newSigs.add(android.util.Base64.encodeToString(
-                            md.digest(sig.toByteArray()),android.util.Base64.NO_WRAP));
             java.util.Set<String> curSigs=new java.util.HashSet<>();
-            if(installed.signingInfo!=null)
-                for(android.content.pm.Signature sig:installed.signingInfo.getApkContentsSigners())
-                    curSigs.add(android.util.Base64.encodeToString(
-                            md.digest(sig.toByteArray()),android.util.Base64.NO_WRAP));
+            if(Build.VERSION.SDK_INT>=28){
+                if(archive.signingInfo!=null)
+                    for(android.content.pm.Signature sig:archive.signingInfo.getApkContentsSigners())
+                        newSigs.add(android.util.Base64.encodeToString(
+                                md.digest(sig.toByteArray()),android.util.Base64.NO_WRAP));
+                if(installed.signingInfo!=null)
+                    for(android.content.pm.Signature sig:installed.signingInfo.getApkContentsSigners())
+                        curSigs.add(android.util.Base64.encodeToString(
+                                md.digest(sig.toByteArray()),android.util.Base64.NO_WRAP));
+            }else{
+                if(archive.signatures!=null)
+                    for(android.content.pm.Signature sig:archive.signatures)
+                        newSigs.add(android.util.Base64.encodeToString(
+                                md.digest(sig.toByteArray()),android.util.Base64.NO_WRAP));
+                if(installed.signatures!=null)
+                    for(android.content.pm.Signature sig:installed.signatures)
+                        curSigs.add(android.util.Base64.encodeToString(
+                                md.digest(sig.toByteArray()),android.util.Base64.NO_WRAP));
+            }
             if(newSigs.isEmpty()||!newSigs.equals(curSigs))
                 return t("ফাইলটির Signature মিলছে না — নিরাপদ নয়। Install করা হবে না।",
                         "Signature does not match — not safe. Not installing.");
@@ -6305,6 +6382,8 @@ public class MainActivity extends Activity {
             int sessionId=installer.createSession(params);
             android.content.pm.PackageInstaller.Session session=
                     installer.openSession(sessionId);
+            boolean committed=false;
+            try{
             try(java.io.InputStream in=new java.io.FileInputStream(file);
                 java.io.OutputStream out=session.openWrite("update.apk",0,file.length())){
                 byte[] buf=new byte[16384]; int n;
@@ -6317,9 +6396,13 @@ public class MainActivity extends Activity {
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT
                             |android.app.PendingIntent.FLAG_MUTABLE);
             session.commit(pi.getIntentSender());
-            session.close();
+            committed=true;
             UpdateChecker.markInstallPending(this);
             return true;
+            }finally{
+                try{ if(!committed) session.abandon(); }catch(Exception ignored){}
+                try{ session.close(); }catch(Exception ignored){}
+            }
         }catch(Exception e){
             Toast.makeText(this,t("Install শুরু করা যায়নি: ","Could not start install: ")
                     +e.getMessage(),Toast.LENGTH_LONG).show();

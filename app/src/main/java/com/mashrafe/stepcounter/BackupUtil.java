@@ -68,6 +68,7 @@ import java.util.Set;
  * </ul>
  */
 public class BackupUtil {
+    private static final Object AUTO_LOCK=new Object();
     public static final String APP_ID = "MyStepCounter";
     /** v3 adds settings_types, badges, includes_* flags, profile goal_set/
      *  height_unit. Older versions are still accepted on restore. */
@@ -96,11 +97,18 @@ public class BackupUtil {
                 || k.equals("last_backup_at") || k.equals("last_auto_backup_at")
                 || k.equals("backup_reminded_at")
                 || k.startsWith("auto_backup_fail") || k.startsWith("auto_backup_next")
-                || k.startsWith("auto_backup_needs") || k.startsWith("auto_backup_last");
+                || k.startsWith("auto_backup_needs") || k.startsWith("auto_backup_last")
+                || k.startsWith("countdown_") || k.startsWith("goal_notif_pending")
+                || k.startsWith("rem_fired_") || k.equals("wake_scheduled_for")
+                || k.equals("perm_missing_seen") || k.equals("goal_done_date")
+                || k.equals("badges_notified") || k.equals("badges_inapp")
+                || k.equals("first_open_at") || k.equals("setup_done")
+                || k.equals("activity_perm_asked") || k.equals("appicon");
     }
     /** Keys whose value is a location or a device-local URI. */
     private static boolean isSensitiveKey(String k) {
         return k.equals("wx_lat") || k.equals("wx_lon")
+                || k.equals("wx_city") || k.equals("wx_place")
                 || k.equals("wx_city_lat") || k.equals("wx_city_lon")
                 || k.equals("auto_backup_folder") || k.equals("user_photo_uri");
     }
@@ -133,6 +141,16 @@ public class BackupUtil {
                 "utc_offset_seconds", "warmup_min", "weather_code", "wx_code",
                 "wx_rain", "wx_utc_offset"})
             KNOWN_TYPES.put(k, "int");
+        for (String k : new String[]{"activity_perm_asked","animation_on",
+                "auto_backup_on","backup_reminder","counting_enabled",
+                "dark","goal_set","gps_enabled","height_set","livenotif",
+                "paused","rem_goal_on","rem_run_on","rem_walk_on",
+                "setup_done","water_reminder_on","weather_on","weight_set"})
+            KNOWN_TYPES.put(k, "boolean");
+        for (String k : new String[]{"accent","appearance","appicon",
+                "auto_backup_freq","bgdesign","distunit","font","height_unit",
+                "lang","name","sex","textsize","wx_city","wx_place"})
+            KNOWN_TYPES.put(k, "string");
     }
 
     // ============================ export ============================
@@ -414,8 +432,10 @@ public class BackupUtil {
             if (isTransientKey(k) || isDeviceUriKey(k)) continue;
             Object v = settings.opt(k);
             if (v == null || v == JSONObject.NULL) continue;
-            String type = types != null ? types.optString(k, "") : "";
-            if (type.isEmpty()) type = KNOWN_TYPES.get(k);
+            // Canonical type wins: a tampered backup must not store a
+            // String where the app later reads getInt/getBoolean.
+            String type = KNOWN_TYPES.get(k);
+            if (type == null) type = types != null ? types.optString(k, "") : "";
             if (type == null) type = "";
             try {
                 switch (type) {
@@ -551,6 +571,9 @@ public class BackupUtil {
      * @return true only if a verified backup file is in place.
      */
     public static boolean writeAutoBackup(Context ctx) {
+        synchronized (AUTO_LOCK) { return writeAutoBackupLocked(ctx); }
+    }
+    private static boolean writeAutoBackupLocked(Context ctx) {
         SharedPreferences sp = Prefs.sp(ctx);
         String folder = sp.getString("auto_backup_folder", "");
         if (folder == null || folder.isEmpty()) return false;

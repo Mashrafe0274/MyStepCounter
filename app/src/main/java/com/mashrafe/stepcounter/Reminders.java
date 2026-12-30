@@ -90,6 +90,14 @@ public class Reminders extends BroadcastReceiver {
             PendingIntent pi=PendingIntent.getBroadcast(c,104,i,
                 PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
             if(!sBool(c,"water_reminder_on",false)){ am.cancel(pi); return; }
+            // Persist next-fire so reopening the app does not keep
+            // postponing the reminder forever.
+            long savedNext=Prefs.sp(c).getLong("water_next_at",0);
+            if(savedNext>System.currentTimeMillis()){
+                try{ am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,savedNext,pi); }
+                catch(Exception ignored){}
+                return;
+            }
             Calendar cal=Calendar.getInstance();
             cal.add(Calendar.HOUR_OF_DAY,2);
             int h=cal.get(Calendar.HOUR_OF_DAY);
@@ -99,6 +107,7 @@ public class Reminders extends BroadcastReceiver {
                 cal.set(Calendar.MINUTE,0);
             }
             cal.set(Calendar.SECOND,0); cal.set(Calendar.MILLISECOND,0);
+            Prefs.sp(c).edit().putLong("water_next_at",cal.getTimeInMillis()).apply();
             try{ am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,cal.getTimeInMillis(),pi); }
             catch(Exception e){
                 try{ am.setInexactRepeating(AlarmManager.RTC_WAKEUP,cal.getTimeInMillis(),

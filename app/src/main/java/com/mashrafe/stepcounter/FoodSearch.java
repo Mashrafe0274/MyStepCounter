@@ -148,9 +148,10 @@ public class FoodSearch {
     private static List<String> queryVariants(String q) {
         List<String> out = new ArrayList<>();
         out.add(q);
-        if (q.length() >= 2) {
+        if (q.length() >= 3) {
             for (String[] a : ALIASES) {
-                if (a[0].startsWith(q) || q.startsWith(a[0])) {
+                if (q.startsWith(a[0]) || a[0].equals(q)
+                        || (a[0].length()>=4 && a[0].startsWith(q))) {
                     String t = normCached(a[1]);
                     if (!out.contains(t)) out.add(t);
                 }
@@ -218,7 +219,7 @@ public class FoodSearch {
                 else if (variant.length() >= 4 && fuzzyWord(name, variant)) tier = 7;
                 else if (variant.length() >= 3 && isSubsequence(variant, n)) tier = 8;
                 else continue;
-                int score = tier * 1000 + (alias ? 400 : 0)
+                int score = tier * 1000 + (alias ? 1500 : 0)
                         + Math.min(399, Math.abs(n.length() - variant.length()));
                 if (score < best) best = score;
             }

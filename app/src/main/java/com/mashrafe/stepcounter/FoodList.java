@@ -228,10 +228,11 @@ public class FoodList {
         search.setTextSize(a.ts(14.5f));
         search.setBackground(a.roundBg(a.BG,a.BORDER,12));
         search.setSingleLine(true);
+        if(!a.foodListQuery.isEmpty()) search.setText(a.foodListQuery);
         a.pad(search,12,10,12,10);
         c.addView(search,a.lpW());
         a.gap(c,8);
-        final String[] selectedCat={""};
+        final String[] selectedCat={a.foodListCat};
         HorizontalScrollView hsv=new HorizontalScrollView(a);
         hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout chips=a.row();
@@ -324,6 +325,7 @@ public class FoodList {
                 }
             }
             shown[0]=end;
+            a.foodListShown=Math.max(a.foodListShown,end);
             if(shown[0]<filtered.size()){
                 Button more=a.btn(a.t("আরও খাবার দেখুন (","Show more foods (")
                     +HealthFeatures.num(a,filtered.size()-shown[0])
@@ -335,6 +337,8 @@ public class FoodList {
             }
         };
         Runnable renderResults=()->{
+            a.foodListQuery=search.getText().toString().trim();
+            a.foodListCat=selectedCat[0];
             results.removeAllViews();
             filtered.clear(); shown[0]=0; lastCat[0]=null;
             gridRow[0]=null; inRow[0]=0; loadMoreBtn[0]=null;
@@ -363,7 +367,12 @@ public class FoodList {
                 results.addView(a.tv(a.t("কিছু পাওয়া যায়নি — অন্য নামে খুঁজুন (বাংলা, English বা Scientific নাম)।",
                     "Nothing found — try another name (Bangla, English or scientific)."),
                     13,false,a.MUTED));
-            else appendChunk[0].run();
+            else{
+                appendChunk[0].run();
+                // Restore previous scroll depth after returning from detail.
+                while(shown[0]<filtered.size()&&shown[0]<a.foodListShown)
+                    appendChunk[0].run();
+            }
         };
         // Auto-load the next page near the bottom of the screen scroll.
         results.post(()->{
@@ -395,7 +404,7 @@ public class FoodList {
             chip.setLayoutParams(cp);
             final String key=def[0];
             chip.setOnClickListener(v->{
-                selectedCat[0]=key;
+                selectedCat[0]=key; a.foodListShown=0;
                 for(int i=0;i<chips.getChildCount();i++){
                     TextView ch=(TextView)chips.getChildAt(i);
                     boolean sel=chipDefs.get(i)[0].equals(key);
@@ -414,6 +423,7 @@ public class FoodList {
             public void beforeTextChanged(CharSequence s,int st,int c2,int af){}
             public void onTextChanged(CharSequence s,int st,int b,int c2){}
             public void afterTextChanged(Editable e){
+                a.foodListShown=0;
                 if(pendingSearch[0]!=null) searchHandler.removeCallbacks(pendingSearch[0]);
                 pendingSearch[0]=renderResults;
                 searchHandler.postDelayed(renderResults,150);
@@ -513,7 +523,7 @@ public class FoodList {
         c.addView(add,a.lpW());
         a.gap(c,8);
         Button back=a.btn(a.t("🍽️ খাবারের তালিকায় ফিরুন","🍽️ Back to Food List"),false);
-        back.setOnClickListener(v->a.go("foodlist"));
+        back.setOnClickListener(v->a.onBackPressed());
         c.addView(back,a.lpW());
     }
 }

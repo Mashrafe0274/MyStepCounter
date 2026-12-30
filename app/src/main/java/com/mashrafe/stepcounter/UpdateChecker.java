@@ -203,9 +203,8 @@ public class UpdateChecker {
 
     /** Start a download; returns its token, or 0 if one is running. */
     public static synchronized long beginDownload(Context ctx){
-        if(activeDownload!=0) return 0;
+        if(activeDownload!=0||installInProgress) return 0;
         activeDownload=++downloadGen;
-        installInProgress=false;
         Prefs.sp(ctx).edit()
                 .putBoolean("update_download_active",true)
                 .putBoolean("update_install_in_progress",false)

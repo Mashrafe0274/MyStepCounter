@@ -319,7 +319,7 @@ public class HealthFeatures {
             wake[0],wake[1],(h,m)->{ wake[0]=h; wake[1]=m; refresh.run(); }));
         wrap.addView(wakeBtn);
         a.gap(wrap,8);
-        wrap.addView(a.tv(a.t("ঘুমের সময় ওঠার সময়ের আগে হলে আগের রাত ধরা হবে।",
+        wrap.addView(a.tv(a.t("ঘুমের সময় ওঠার সময়ের পরে হলে আগের রাত ধরা হবে।",
             "If bedtime is after wake time, it counts as the previous night."),
             12,false,a.MUTED));
         new AlertDialog.Builder(a,a.dialogStyle())
@@ -329,6 +329,13 @@ public class HealthFeatures {
                 long wakeTs=timeOnDate(wakeDate,wake[0],wake[1]);
                 long bedTs=timeOnDate(wakeDate,bed[0],bed[1]);
                 if(bedTs>=wakeTs) bedTs-=24L*3600*1000;
+                long durMs=wakeTs-bedTs;
+                if(wakeTs>System.currentTimeMillis()+5*60*1000L
+                        ||durMs<30*60*1000L||durMs>16L*3600*1000){
+                    a.badInput(a.t("ঘুমের সময় ঠিকমতো বসান — ভবিষ্যতের সময় বা ১৬ ঘণ্টার বেশি ঘুম সেভ হবে না।",
+                        "Set valid sleep times — future times or over 16 hours cannot be saved."));
+                    return;
+                }
                 if(db.saveSleep(wakeDate,bedTs,wakeTs)){
                     Toast.makeText(a,a.t("✅ ঘুমের হিসাব সেভ হয়েছে।","✅ Sleep saved."),
                         Toast.LENGTH_SHORT).show();
