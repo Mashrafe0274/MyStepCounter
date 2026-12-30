@@ -1,5 +1,6 @@
 package com.mashrafe.stepcounter;
 
+import android.Manifest;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -8,41 +9,177 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
 
 import java.util.Calendar;
 
-/** Local walk/goal reminders via inexact daily alarms. Fully offline. */
+/**
+ * Local walk/goal/run reminders via daily alarms. Fully offline.
+ *
+ * The Goal reminder is ON by default (20:00), but on Android 13+ a
+ * notification also needs the POST_NOTIFICATIONS permission, which the
+ * app only asks for contextually. Without it the alarm still fires but
+ * the system silently drops the notification — the user sees a toggle
+ * that is ON and a reminder that never arrives. So: alarms are always
+ * scheduled as configured (granting permission later needs no
+ * re-toggle), and deliveryState()/needsPermissionPrompt()/
+ * deliveryWarning() let the UI explain the blocked state and offer to
+ * enable notifications instead of failing silently. A blocked firing
+ * is also recorded (rem_blocked_ts/rem_blocked_kind) and still saved
+ * to the in-app notification list.
+ */
 public class Reminders extends BroadcastReceiver {
     public static final String EXTRA_KIND="kind";
 
-    public static void scheduleAll(Context c){
-        schedule(c,"walk",Prefs.sp(c).getBoolean("rem_walk_on",false),
-                Prefs.sp(c).getInt("rem_walk_h",7),Prefs.sp(c).getInt("rem_walk_m",0),101);
-        schedule(c,"goal",Prefs.sp(c).getBoolean("rem_goal_on",true),
-                Prefs.sp(c).getInt("rem_goal_h",20),Prefs.sp(c).getInt("rem_goal_m",0),102);
-        schedule(c,"run",Prefs.sp(c).getBoolean("rem_run_on",false),
-                Prefs.sp(c).getInt("rem_run_h",6),Prefs.sp(c).getInt("rem_run_m",30),103);
+    // Defaults live here only — UI must read them via isOn()/hour()/
+    // minute() (or these constants) so screen and scheduler can never
+    // disagree about e.g. the Goal reminder being on by default.
+    public static final boolean WALK_DEFAULT_ON=false;
+    public static final boolean GOAL_DEFAULT_ON=true;
+    public static final boolean RUN_DEFAULT_ON=false;
+
+    /** Whether a fired reminder can actually be shown to the user. */
+    public enum DeliveryState{
+        READY,                 // will be shown
+        PERMISSION_DENIED,     // Android 13+ POST_NOTIFICATIONS not granted
+        NOTIFICATIONS_DISABLED,// notifications turned off for the app
+        CHANNEL_BLOCKED        // user set the alerts channel to "none"
     }
-    private static void schedule(Context c,String kind,boolean on,int hour,int minute,int req){
+
+    public static boolean isOn(Context c,String kind){
+        if("goal".equals(kind))
+            return Prefs.sp(c).getBoolean("rem_goal_on",GOAL_DEFAULT_ON);
+        if("run".equals(kind))
+            return Prefs.sp(c).getBoolean("rem_run_on",RUN_DEFAULT_ON);
+        return Prefs.sp(c).getBoolean("rem_walk_on",WALK_DEFAULT_ON);
+    }
+    public static int hour(Context c,String kind){
+        if("goal".equals(kind)) return Prefs.sp(c).getInt("rem_goal_h",20);
+        if("run".equals(kind)) return Prefs.sp(c).getInt("rem_run_h",6);
+        return Prefs.sp(c).getInt("rem_walk_h",7);
+    }
+    public static int minute(Context c,String kind){
+        if("goal".equals(kind)) return Prefs.sp(c).getInt("rem_goal_m",0);
+        if("run".equals(kind)) return Prefs.sp(c).getInt("rem_run_m",30);
+        return Prefs.sp(c).getInt("rem_walk_m",0);
+    }
+    public static boolean anyOn(Context c){
+        return isOn(c,"walk")||isOn(c,"goal")||isOn(c,"run");
+    }
+
+    public static DeliveryState deliveryState(Context c){
+        if(Build.VERSION.SDK_INT>=33
+                &&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        !=PackageManager.PERMISSION_GRANTED)
+            return DeliveryState.PERMISSION_DENIED;
+        NotificationManager nm=(NotificationManager)
+                c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if(nm==null) return DeliveryState.NOTIFICATIONS_DISABLED;
+        if(!nm.areNotificationsEnabled())
+            return DeliveryState.NOTIFICATIONS_DISABLED;
+        NotificationChannel ch=nm.getNotificationChannel(StepService.CH_ALERT);
+        if(ch!=null&&ch.getImportance()==NotificationManager.IMPORTANCE_NONE)
+            return DeliveryState.CHANNEL_BLOCKED;
+        return DeliveryState.READY;
+    }
+    public static boolean canDeliver(Context c){
+        return deliveryState(c)==DeliveryState.READY;
+    }
+    /**
+     * True when at least one reminder is on (the Goal reminder is, by
+     * default) but it cannot be shown. The UI should surface this —
+     * e.g. a warning row on the Reminders screen / Home that explains
+     * and starts the contextual permission request — rather than
+     * leaving the default-on reminder silently undeliverable.
+     */
+    public static boolean needsPermissionPrompt(Context c){
+        return anyOn(c)&&!canDeliver(c);
+    }
+    /** User-facing explanation of a blocked state, or null if READY.
+     *  Bangla/English follows the app language setting. */
+    public static String deliveryWarning(Context c){
+        boolean bn=Prefs.bn(c);
+        switch(deliveryState(c)){
+            case PERMISSION_DENIED:
+                return bn?"⚠️ Reminder চালু আছে, কিন্তু Notification permission বন্ধ — "
+                        +"Reminder ফোনে দেখা যাবে না। চালু করতে এখানে চাপুন।"
+                        :"⚠️ Reminders are on, but the Notification permission is off — "
+                        +"they cannot appear on your phone. Tap to enable.";
+            case NOTIFICATIONS_DISABLED:
+                return bn?"⚠️ এই অ্যাপের Notification বন্ধ আছে — Reminder দেখা যাবে না। "
+                        +"Settings থেকে Notification চালু করুন।"
+                        :"⚠️ Notifications are turned off for this app — reminders "
+                        +"cannot appear. Turn them on in Settings.";
+            case CHANNEL_BLOCKED:
+                return bn?"⚠️ \"Goal & Badges\" Notification channel বন্ধ আছে — "
+                        +"Reminder দেখা যাবে না। Settings থেকে চালু করুন।"
+                        :"⚠️ The \"Goal & Badges\" notification channel is blocked — "
+                        +"reminders cannot appear. Enable it in Settings.";
+            default:
+                return null;
+        }
+    }
+    /** When the last reminder fired but could not be shown (0 = never),
+     *  and which kind it was. Lets the UI say "last reminder was
+     *  blocked" instead of the user guessing. */
+    public static long lastBlockedAt(Context c){
+        return Prefs.sp(c).getLong("rem_blocked_ts",0);
+    }
+    public static String lastBlockedKind(Context c){
+        return Prefs.sp(c).getString("rem_blocked_kind","");
+    }
+
+    public static void scheduleAll(Context c){
+        schedule(c,"walk",101);
+        schedule(c,"goal",102);
+        schedule(c,"run",103);
+    }
+    /** Next firing time (epoch ms) for a kind, or -1 if it is off.
+     *  For showing "next reminder at 8:00 pm" in the UI. */
+    public static long nextTriggerMillis(Context c,String kind){
+        if(!isOn(c,kind)) return -1;
+        return nextTrigger(hour(c,kind),minute(c,kind));
+    }
+    private static long nextTrigger(int hour,int minute){
+        Calendar cal=Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY,Math.max(0,Math.min(23,hour)));
+        cal.set(Calendar.MINUTE,Math.max(0,Math.min(59,minute)));
+        cal.set(Calendar.SECOND,0);
+        cal.set(Calendar.MILLISECOND,0);
+        if(cal.getTimeInMillis()<=System.currentTimeMillis())
+            cal.add(Calendar.DAY_OF_YEAR,1);
+        return cal.getTimeInMillis();
+    }
+    private static void schedule(Context c,String kind,int req){
         AlarmManager am=(AlarmManager)c.getSystemService(Context.ALARM_SERVICE);
+        if(am==null) return;
         Intent i=new Intent(c,Reminders.class);
         i.putExtra(EXTRA_KIND,kind);
         PendingIntent pi=PendingIntent.getBroadcast(c,req,i,
                 PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        if(am==null) return;
-        if(!on){ am.cancel(pi); return; }
-        Calendar cal=Calendar.getInstance();
-        cal.set(Calendar.HOUR_OF_DAY,hour);
-        cal.set(Calendar.MINUTE,minute);
-        cal.set(Calendar.SECOND,0);
-        if(cal.getTimeInMillis()<=System.currentTimeMillis())
-            cal.add(Calendar.DAY_OF_YEAR,1);
-        am.setInexactRepeating(AlarmManager.RTC_WAKEUP,cal.getTimeInMillis(),
-                AlarmManager.INTERVAL_DAY,pi);
+        if(!isOn(c,kind)){ am.cancel(pi); return; }
+        // One-shot alarm for the next wall-clock time, re-armed for the
+        // following day in onReceive. (A fixed 24h repeating interval
+        // drifts off the chosen local time across DST/timezone changes.)
+        // Scheduled even when notifications are blocked, so granting
+        // permission later makes reminders work with no re-toggle.
+        long trigger=nextTrigger(hour(c,kind),minute(c,kind));
+        try{
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,trigger,pi);
+        }catch(Exception e){
+            am.setInexactRepeating(AlarmManager.RTC_WAKEUP,trigger,
+                    AlarmManager.INTERVAL_DAY,pi);
+        }
     }
 
     @Override public void onReceive(Context c,Intent i){
-        String kind=i.getStringExtra(EXTRA_KIND);
+        String kind=i==null?null:i.getStringExtra(EXTRA_KIND);
+        if(kind==null) kind="walk";
+        // Re-arm tomorrow first, whatever happens below (goal already
+        // met, notifications blocked, ...). No-op cancel if turned off.
+        scheduleAll(c);
+        if(!isOn(c,kind)) return;
         boolean bn=Prefs.bn(c);
         int steps=Db.get(c).day(Db.today()).steps;
         int goal=Prefs.goal(c);
@@ -61,9 +198,20 @@ public class Reminders extends BroadcastReceiver {
             body=bn?"একটু হেঁটে আসুন, শরীর ও মন দুটোই ভালো থাকবে।"
                    :"Take a short walk — good for body and mind.";
         }
-        NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);
+        // Always keep the in-app record, even if the system
+        // notification cannot be shown.
+        Db.get(c).addNotif(title,body);
+        NotificationManager nm=(NotificationManager)
+                c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if(nm==null||!canDeliver(c)){
+            Prefs.sp(c).edit()
+                    .putLong("rem_blocked_ts",System.currentTimeMillis())
+                    .putString("rem_blocked_kind",kind).apply();
+            return;
+        }
         nm.createNotificationChannel(new NotificationChannel(
-                StepService.CH_ALERT,"Goal & Badges",NotificationManager.IMPORTANCE_DEFAULT));
+                StepService.CH_ALERT,"Goal & Badges",
+                NotificationManager.IMPORTANCE_DEFAULT));
         Intent open=new Intent(c,MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi=PendingIntent.getActivity(c,3,open,
@@ -73,7 +221,12 @@ public class Reminders extends BroadcastReceiver {
                 .setContentTitle(title).setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setContentIntent(pi).setAutoCancel(true).build();
-        nm.notify("goal".equals(kind)?12:"run".equals(kind)?13:11,n);
-        Db.get(c).addNotif(title,body);
+        try{
+            nm.notify("goal".equals(kind)?12:"run".equals(kind)?13:11,n);
+        }catch(SecurityException e){
+            Prefs.sp(c).edit()
+                    .putLong("rem_blocked_ts",System.currentTimeMillis())
+                    .putString("rem_blocked_kind",kind).apply();
+        }
     }
 }

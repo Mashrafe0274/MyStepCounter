@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.mashrafe.stepcounter"
-    android:versionCode="4"
-    android:versionName="1.3">
+    android:versionCode="5"
+    android:versionName="1.4">
 
     <!-- Step counting + all data are fully offline.
          INTERNET is used ONLY for the optional GitHub update check. -->
@@ -68,6 +68,11 @@
             </intent-filter>
         </activity-alias>
 
+        <provider android:name=".ShareProvider"
+            android:authorities="com.mashrafe.stepcounter.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true"/>
+
         <service android:name=".StepService"
             android:exported="false"
             android:foregroundServiceType="health|location"/>
@@ -82,6 +87,7 @@
         <receiver android:name=".Reminders" android:exported="false"/>
         <receiver android:name=".RunActionReceiver" android:exported="false"/>
         <receiver android:name=".UpdateAlarmReceiver" android:exported="false"/>
+        <receiver android:name=".AutoBackupReceiver" android:exported="false"/>
         <receiver android:name=".InstallReceiver" android:exported="false"/>
 
         <receiver android:name=".StepWidget" android:exported="true">

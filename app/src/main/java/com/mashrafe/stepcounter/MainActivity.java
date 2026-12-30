@@ -69,6 +69,15 @@ public class MainActivity extends Activity {
     String searchQuery="";
     final Handler handler=new Handler(Looper.getMainLooper());
     boolean resumed=false;
+    boolean refreshChain=false;
+    boolean themeDark=true;
+    boolean searchFocus=false;
+    int metronomeGen=0, breathingGen=0;
+    boolean countdownScheduled=false;
+    volatile boolean downloadCancelled=false;
+    java.net.HttpURLConnection downloadCon=null;
+    int dialogStyle(){ return themeDark?R.style.DialogAnim:R.style.DialogAnimLight; }
+    int iconBg(){ return Color.parseColor(themeDark?"#0A3D24":"#DCFCE7"); }
 
     SharedPreferences sp(){ return Prefs.sp(this); }
     boolean bn(){ return Prefs.bn(this); }
@@ -80,10 +89,16 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         // No permission dialogs at first open. Each permission is asked
         // contextually, with a Bangla explanation, when its feature is enabled.
+        // Existing users (pre-1.4) must not be forced into Setup again;
+        // true first open shows Setup once (see afterSplash).
+        boolean existingUser=sp().getLong("first_open_at",0)>0
+                ||sp().getBoolean("setup_done",false)
+                ||Db.get(this).totalSteps()>0
+                ||sp().getBoolean("height_set",false);
+        if(existingUser) sp().edit().putBoolean("setup_done",true).apply();
         try{ StepService.start(this); }catch(Exception ignored){}
         Reminders.scheduleAll(this);
         maybeAutoUpdateCheck();
-        fetchWeather(false);
         checkAutoBackup();
         checkBackupReminder();
         showSplash();
@@ -91,14 +106,55 @@ public class MainActivity extends Activity {
     @Override protected void onResume(){
         super.onResume(); resumed=true;
         try{ StepService.start(this); }catch(Exception ignored){}
+        checkInstallResult();
+        checkBadges();
         scheduleRefresh();
     }
-    @Override protected void onPause(){ super.onPause(); resumed=false; }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // Notification tap while app already open -> show update popup.
+        handler.postDelayed(this::maybeShowUpdateSheet,300);
+    }
+    void checkInstallResult(){
+        int st=InstallReceiver.lastStatus(this);
+        if(st!=InstallReceiver.STATUS_NONE){
+            String msg=InstallReceiver.lastMessage(this);
+            InstallReceiver.clearLastResult(this);
+            if(InstallReceiver.isFailure(st)){
+                String reason=InstallReceiver.reason(this,st,msg);
+                handler.postDelayed(()->infoDialog(
+                        t("Update install হয়নি","Update not installed"),reason),400);
+            }
+        }
+    }
+    void checkBadges(){ StepService.checkBadges(this); }
+    @Override protected void onPause(){
+        super.onPause(); resumed=false;
+        stopMetronome(); breathingGen++;
+    }
+    void stopMetronome(){ metronomeOn=false; metronomeGen++; }
     private void scheduleRefresh(){
-        handler.postDelayed(()->{
-            if(resumed && (screen.equals("home")||screen.equals("quick")||screen.equals("running")||screen.equals("walking"))) render();
-            if(resumed) scheduleRefresh();
+        if(refreshChain) return;
+        refreshChain=true;
+        handler.postDelayed(new Runnable(){
+            @Override public void run(){
+                if(!resumed){ refreshChain=false; return; }
+                tickActiveSessions();
+                if(screen.equals("home")||screen.equals("quick")
+                        ||screen.equals("running")||screen.equals("walking")) render();
+                handler.postDelayed(this,1000);
+            }
         },1000);
+    }
+    /** Session alerts (splits/voice/target/hydration/pace) even off-screen. */
+    void tickActiveSessions(){
+        for(String kind:new String[]{"run","walk"}){
+            if(sp().getLong(kind+"_start_ts",0)>0&&!sessionPaused(kind)){
+                int steps=sessionSteps(kind);
+                sessionTick(kind,steps,Prefs.distanceM(this,steps),sessionElapsedSec(kind));
+            }
+        }
     }
     boolean activityPermOk(){
         return Build.VERSION.SDK_INT<29
@@ -112,7 +168,7 @@ public class MainActivity extends Activity {
     }
     /** Friendly Bangla explanation first, then the system dialog. */
     void explainThenRequest(String title,String body,String[] perms,int code){
-        new AlertDialog.Builder(this,R.style.DialogAnim)
+        new AlertDialog.Builder(this,dialogStyle())
             .setTitle(title)
             .setMessage(body)
             .setPositiveButton(t("ঠিক আছে, চালু করুন","OK, enable"),
@@ -122,6 +178,7 @@ public class MainActivity extends Activity {
     }
     void enableCounting(){
         if(activityPermOk()){
+            sp().edit().putBoolean("counting_enabled",true).apply();
             try{ StepService.start(this); }catch(Exception ignored){}
             Toast.makeText(this,t("✅ Step গোনা চালু আছে।","✅ Step counting is on."),
                     Toast.LENGTH_SHORT).show();
@@ -151,9 +208,19 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int rc,String[] p,int[] g){
         super.onRequestPermissionsResult(rc,p,g);
         boolean granted=g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED;
-        if(granted){
+        if(granted&&rc==7){
+            sp().edit().putBoolean("counting_enabled",true).apply();
             try{ StepService.start(this); }catch(Exception ignored){}
-            Toast.makeText(this,t("✅ চালু হয়েছে।","✅ Enabled."),Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,t("✅ Step গোনা চালু হয়েছে।","✅ Step counting enabled."),Toast.LENGTH_SHORT).show();
+        }else if(granted&&rc==8){
+            Toast.makeText(this,t("✅ Notification চালু হয়েছে।","✅ Notifications enabled."),Toast.LENGTH_SHORT).show();
+        }else if(granted&&rc==9){
+            if(sp().getBoolean("gps_pending",false)){
+                sp().edit().putBoolean("gps_enabled",true).putBoolean("gps_pending",false).apply();
+                try{ StepService.refreshNotification(this); }catch(Exception ignored){}
+            }
+            Toast.makeText(this,t("✅ Location চালু হয়েছে।","✅ Location enabled."),Toast.LENGTH_SHORT).show();
+            fetchWeather(true);
         }else if(rc==7){
             Toast.makeText(this,t("ঠিক আছে। পরে Home থেকে \"Step গোনা চালু করুন\" চেপে আবার চেষ্টা করতে পারবেন।",
                     "No problem. You can enable counting later from Home."),Toast.LENGTH_LONG).show();
@@ -164,19 +231,22 @@ public class MainActivity extends Activity {
         UpdateChecker.scheduleBackground(this);
         if(!UpdateChecker.autoCheckOn(this)) return;
         UpdateChecker.check(this,(ok,tag,url,err)->{
-            if(ok && UpdateChecker.isNewer(tag)) handler.post(this::maybeShowUpdateSheet);
+            if(ok && UpdateChecker.isNewer(this,tag)) handler.post(this::maybeShowUpdateSheet);
         });
     }
 
     int curScroll(){ return currentSv!=null?currentSv.getScrollY():0; }
     void go(String s){ go(s,""); }
     void go(String s,String p){
+        if(!s.equals("running")&&!s.equals("walking")) stopMetronome();
+        if(!s.equals("guides")) breathingGen++;
         if(screen.equals(s)&&param.equals(p)) { render(); return; }
         // Remember where we are leaving from, so Back lands right back here.
         stack.add(new String[]{screen,param,String.valueOf(curScroll())});
         screen=s; param=p; pendingAnim=true; pendingScroll=0; render();
     }
     void goRoot(String s){
+        stopMetronome(); breathingGen++;
         // Switching root tabs: keep each tab's scroll position.
         tabScroll.put(screen+"|"+param,curScroll());
         stack.clear(); screen=s; param=""; pendingAnim=true;
@@ -428,6 +498,7 @@ public class MainActivity extends Activity {
                 ==android.content.res.Configuration.UI_MODE_NIGHT_YES;
         String theme=appearance.equals("system")?(systemDark?"dark":"light"):appearance;
         boolean dark=!theme.equals("light");
+        themeDark=dark;
         if(theme.equals("mid")){
             BG=Color.parseColor("#12241B"); CARD=Color.parseColor("#1B3126");
             BORDER=Color.parseColor("#2E5C43"); TEXT=Color.parseColor("#EAF5EE");
@@ -443,10 +514,10 @@ public class MainActivity extends Activity {
         }
         String accentName=sp().getString("accent","green");
         switch(accentName){
-            case "blue": ACCENT=Color.parseColor("#0EA5E9"); ACCENT2=Color.parseColor("#38BDF8"); break;
-            case "purple": ACCENT=Color.parseColor("#8B5CF6"); ACCENT2=Color.parseColor("#A78BFA"); break;
-            case "orange": ACCENT=Color.parseColor("#F97316"); ACCENT2=Color.parseColor("#FB923C"); break;
-            case "pink": ACCENT=Color.parseColor("#EC4899"); ACCENT2=Color.parseColor("#F472B6"); break;
+            case "blue": ACCENT=Color.parseColor("#0EA5E9"); ACCENT2=Color.parseColor(dark?"#38BDF8":"#0369A1"); break;
+            case "purple": ACCENT=Color.parseColor("#8B5CF6"); ACCENT2=Color.parseColor(dark?"#A78BFA":"#6D28D9"); break;
+            case "orange": ACCENT=Color.parseColor("#F97316"); ACCENT2=Color.parseColor(dark?"#FB923C":"#C2410C"); break;
+            case "pink": ACCENT=Color.parseColor("#EC4899"); ACCENT2=Color.parseColor(dark?"#F472B6":"#BE185D"); break;
             default: ACCENT=Color.parseColor("#22C55E"); ACCENT2=Color.parseColor(dark?"#4ADE80":"#16A34A");
         }
         ONACCENT=Color.parseColor("#FFFFFF");
@@ -643,7 +714,7 @@ public class MainActivity extends Activity {
                 "🔍 "+t("খুঁজুন","Search"),"🔔 "+t("নোটিফিকেশন","Notifications"),
                 "📊 "+t("ঘণ্টা অনুযায়ী","Hourly"),"ℹ️ About","👨‍💻 Developer Info"};
         String[] dest={"home","history","records","profile","settings","search","notifs","hourly","about","developer"};
-        new AlertDialog.Builder(this,R.style.DialogAnim).setTitle("My Step Counter")
+        new AlertDialog.Builder(this,dialogStyle()).setTitle("My Step Counter")
                 .setItems(items,(d,w)->{
                     if(dest[w].equals("home")||dest[w].equals("history")||dest[w].equals("records")
                             ||dest[w].equals("profile")||dest[w].equals("settings")) goRoot(dest[w]);
@@ -682,7 +753,7 @@ public class MainActivity extends Activity {
         TextView t=tv(label,12,active,active?ACCENT2:MUTED); t.setGravity(Gravity.CENTER);
         l.addView(i); l.addView(t);
         if(active){
-            l.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,999));
+            l.setBackground(roundBg(iconBg(),0,999));
             if(animOn()){
                 l.setScaleX(0.85f); l.setScaleY(0.85f);
                 l.animate().scaleX(1f).scaleY(1f).setDuration(280).start();
@@ -712,7 +783,7 @@ public class MainActivity extends Activity {
         root.addView(tv(greeting(),22,true,TEXT));
         root.addView(tv(t("আজকের Step, Goal আর সব হিসাব এক জায়গায়","Today's steps, goal and stats in one place"),13.5f,false,MUTED));
         gap(root,12);
-        if(!activityPermOk()){
+        if(!activityPermOk()||!sp().getBoolean("counting_enabled",false)){
             LinearLayout enableCard=card(root);
             enableCard.addView(tv(t("👣 Step গোনা এখনো চালু হয়নি","👣 Step counting is not on yet"),16,true,TEXT));
             gap(enableCard,5);
@@ -822,13 +893,17 @@ public class MainActivity extends Activity {
         // metric grid
         double dist=Prefs.distanceKm(this,today.steps);
         double cal=Prefs.calories(this,today.steps);
-        float cadence=sp().getFloat("last_cadence",0);
+        float cadence=Prefs.currentCadence(this);
         double speedKmh=cadence>0?cadence*Prefs.strideM(this)*60/1000.0
                 :(today.activeMin>0?dist/(today.activeMin/60.0):0);
         double speed=Prefs.mile(this)?speedKmh/1.609344:speedKmh;
         String[][] metrics={
-            {"distance","📍 Distance",Prefs.formatDistance(this,today.steps),""},
-            {"calories","🔥 Calories",String.format(Locale.US,"%.0f",cal),"kcal"},
+            {"distance","📍 Distance",sp().getBoolean("height_set",false)
+                    ?Prefs.formatDistance(this,today.steps):"—",
+                    sp().getBoolean("height_set",false)?"":t("Height বসান","Set height")},
+            {"calories","🔥 Calories",sp().getBoolean("weight_set",false)
+                    ?String.format(Locale.US,"%.0f",cal):"—",
+                    sp().getBoolean("weight_set",false)?"kcal":t("Weight বসান","Set weight")},
             {"active","⏱️ Active Time",String.valueOf(today.activeMin),"min"},
             {"speed","⚡ Speed",String.format(Locale.US,"%.1f",speed),Prefs.mile(this)?"mile/h":"km/h"},
             {"walking","🚶 Walking",fmtInt(today.walk),"Steps"},
@@ -903,7 +978,11 @@ public class MainActivity extends Activity {
         chart.onTap=idx->go("day",days.get(idx).date);
         c.addView(chart);
         long sum=0; for(Db.Day d:days) sum+=d.steps;
-        c.addView(tv(t("মোট: ","Total: ")+fmtInt(sum)+" Steps • "+t("গড়: ","Average: ")+fmtInt(sum/n)+" Steps",12.5f,false,MUTED));
+        String firstDay=null;
+        for(Db.Day d:Db.get(this).allDaysDesc()) if(d.steps>0) firstDay=d.date;
+        int counted=0; for(Db.Day d:days) if(firstDay==null||d.date.compareTo(firstDay)>=0) counted++;
+        c.addView(tv(t("মোট: ","Total: ")+fmtInt(sum)+" Steps • "+t("গড়: ","Average: ")
+                +fmtInt(counted>0?sum/counted:0)+" Steps",12.5f,false,MUTED));
         // list newest first
         for(int i=n-1;i>=0;i--){
             Db.Day d=days.get(i);
@@ -1196,7 +1275,7 @@ public class MainActivity extends Activity {
             TextView ic=tv(b.icon,24,false,TEXT);
             ic.setGravity(Gravity.CENTER);
             ic.setLayoutParams(lp(dp(46),dp(46)));
-            ic.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),BORDER,999));
+            ic.setBackground(roundBg(iconBg(),BORDER,999));
             if(!b.earned()) ic.setAlpha(0.45f);
             line.addView(ic);
             gapH(line,11);
@@ -1219,7 +1298,7 @@ public class MainActivity extends Activity {
         TextView ic=tv(found.icon,44,false,TEXT);
         ic.setGravity(Gravity.CENTER);
         ic.setLayoutParams(lp(dp(92),dp(92)));
-        ic.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),ACCENT,999));
+        ic.setBackground(roundBg(iconBg(),ACCENT,999));
         if(!found.earned()) ic.setAlpha(0.5f);
         c.addView(ic);
         gap(c,10);
@@ -1252,7 +1331,7 @@ public class MainActivity extends Activity {
         LinearLayout wrap=col();
         pad(wrap,20,8,20,4);
         wrap.addView(et,lpW());
-        AlertDialog dlg=new AlertDialog.Builder(this,R.style.DialogAnim).setTitle(title).setView(wrap)
+        AlertDialog dlg=new AlertDialog.Builder(this,dialogStyle()).setTitle(title).setView(wrap)
                 .setPositiveButton(t("সেভ করুন","Save"),(d,w)->cb.done(et.getText().toString().trim()))
                 .setNegativeButton(t("বাতিল","Cancel"),null).create();
         et.setOnEditorActionListener((v,actionId,ev)->{
@@ -1279,7 +1358,7 @@ public class MainActivity extends Activity {
         Toast.makeText(this,msg,Toast.LENGTH_LONG).show();
     }
     void infoDialog(String title,String body){
-        new AlertDialog.Builder(this,R.style.DialogAnim).setTitle(title).setMessage(body)
+        new AlertDialog.Builder(this,dialogStyle()).setTitle(title).setMessage(body)
                 .setPositiveButton(t("ঠিক আছে","OK"),null).show();
     }
     LinearLayout settingRow(LinearLayout parent,String icon,String title,String subtitle,String value,Runnable onClick){
@@ -1289,7 +1368,7 @@ public class MainActivity extends Activity {
         TextView iconBox=tv(icon,20,false,TEXT);
         iconBox.setGravity(Gravity.CENTER);
         iconBox.setLayoutParams(lp(dp(44),dp(44)));
-        iconBox.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,13));
+        iconBox.setBackground(roundBg(iconBg(),0,13));
         line.addView(iconBox);
         gapH(line,10);
         LinearLayout mid=col();
@@ -1298,6 +1377,8 @@ public class MainActivity extends Activity {
         line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
         if(value!=null&&!value.isEmpty()){
             TextView valuePill=pill(value);
+            valuePill.setSingleLine(false);
+            valuePill.setMaxWidth(dp(130));
             line.addView(valuePill);
         }
         line.addView(tv("  ›",17,false,MUTED));
@@ -1321,7 +1402,7 @@ public class MainActivity extends Activity {
         TextView tIcon=tv(icon,20,false,TEXT);
         tIcon.setGravity(Gravity.CENTER);
         tIcon.setLayoutParams(lp(dp(44),dp(44)));
-        tIcon.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,13));
+        tIcon.setBackground(roundBg(iconBg(),0,13));
         line.addView(tIcon);
         gapH(line,10);
         LinearLayout mid=col();
@@ -1380,7 +1461,7 @@ public class MainActivity extends Activity {
             }));
         settingRow(e,"🎯","Daily Goal","",fmtInt(Prefs.goal(this))+" Steps",()->
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
-                try{ int g=Integer.parseInt(v); if(g>=100&&g<=100000){ sp().edit().putInt("goal",g).apply(); StepWidget.updateAll(this); render(); }
+                try{ int g=Integer.parseInt(v); if(g>=100&&g<=100000){ sp().edit().putInt("goal",g).apply(); Db.get(this).recordGoal(Db.today(),g); StepWidget.updateAll(this); render(); }
                     else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
                 catch(Exception ex){ badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
             }));
@@ -1513,12 +1594,14 @@ public class MainActivity extends Activity {
         LinearLayout c=card(root);
         c.addView(tv(t("ওজনের হিসাব","Weight Log"),17,true,TEXT));
         gap(c,6);
-        c.addView(tv(t("বর্তমান ওজন: ","Current weight: ")
-                +String.format(Locale.US,"%.1f kg",Prefs.weightKg(this)),14,true,ACCENT2));
+        c.addView(tv(sp().getBoolean("weight_set",false)
+                ?t("বর্তমান ওজন: ","Current weight: ")
+                    +String.format(Locale.US,"%.1f kg",Prefs.weightKg(this))
+                :t("বর্তমান ওজন: বসানো হয়নি","Current weight: not set"),14,true,ACCENT2));
         gap(c,10);
         Button add=btn(t("➕ আজকের ওজন যোগ করুন","➕ Add today's weight"),true);
         add.setOnClickListener(v->
-            inputDialog(t("ওজন (kg)","Weight (kg)"),String.valueOf((int)Prefs.weightKg(this)),true,val->{
+            inputDialog(t("ওজন (kg)","Weight (kg)"),sp().getBoolean("weight_set",false)?String.valueOf((int)Prefs.weightKg(this)):"",true,val->{
                 try{
                     float kg=Float.parseFloat(val);
                     if(kg<=20||kg>=300){ badInput(t("Weight ঠিকমতো লিখুন (kg-তে, যেমন 65)","Enter weight in kg, e.g. 65")); }
@@ -1529,7 +1612,7 @@ public class MainActivity extends Activity {
                                 "✅ Weight saved. BMI/BMR updated."),Toast.LENGTH_SHORT).show();
                         render();
                     }
-                }catch(Exception ignored){}
+                }catch(Exception ex){ badInput(t("Weight ঠিকমতো লিখুন (kg-তে, যেমন 65)","Enter weight in kg, e.g. 65")); }
             }));
         c.addView(add,lpW());
         List<double[]> log=Db.get(this).weightLog();
@@ -1737,7 +1820,31 @@ public class MainActivity extends Activity {
             }
             return false;
         });
+        // Results as you type (debounced, focus/cursor restored).
+        et.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence a,int b,int c2,int d){}
+            public void onTextChanged(CharSequence a,int b,int c2,int d){}
+            public void afterTextChanged(android.text.Editable e){
+                String q=e.toString().trim();
+                if(q.equals(searchQuery)) return;
+                handler.removeCallbacksAndMessages("searchtype");
+                handler.postDelayed(()->{
+                    searchQuery=q; searchFocus=true; render();
+                },"searchtype",350);
+            }
+        });
         c.addView(et,lpW());
+        if(searchFocus){
+            searchFocus=false;
+            et.post(()->{
+                et.requestFocus();
+                et.setSelection(et.getText().length());
+                android.view.inputmethod.InputMethodManager imm=
+                    (android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+                if(imm!=null) imm.showSoftInput(et,
+                    android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+        }
         gap(c,9);
         Button b=btn(t("🔍 খুঁজুন","🔍 Search"),true);
         b.setOnClickListener(v->{
@@ -1825,7 +1932,7 @@ public class MainActivity extends Activity {
                 TextView ic=tv(item.icon,18,false,TEXT);
                 ic.setGravity(Gravity.CENTER);
                 ic.setLayoutParams(lp(dp(46),dp(46)));
-                ic.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),BORDER,999));
+                ic.setBackground(roundBg(iconBg(),BORDER,999));
                 line.addView(ic);
                 gapH(line,11);
                 LinearLayout mid=col();
@@ -1840,7 +1947,7 @@ public class MainActivity extends Activity {
                     if(fi.dest.equals("quote")){
                         String[] qq=Quotes.QUOTES[Integer.parseInt(fi.param)];
                         String text=bn()?qq[0]:qq[1];
-                        new AlertDialog.Builder(this,R.style.DialogAnim).setTitle("💬 Daily Quote")
+                        new AlertDialog.Builder(this,dialogStyle()).setTitle("💬 Daily Quote")
                             .setMessage(text)
                             .setPositiveButton(t("Copy করুন","Copy"),(d,w)->{
                                 android.content.ClipboardManager cm=(android.content.ClipboardManager)
@@ -2002,7 +2109,7 @@ public class MainActivity extends Activity {
         tag.setGravity(Gravity.CENTER);
         c.addView(tag);
         gap(c,7);
-        c.addView(pill("Version "+UpdateChecker.CURRENT_VERSION+" (Build 4)"));
+        c.addView(pill("Version "+UpdateChecker.currentVersion(this)+" (Build "+UpdateChecker.currentVersionCode(this)+")"));
         LinearLayout d=card(root);
         d.addView(tv(t("এই অ্যাপ কী করে","What this app does"),17,true,TEXT));
         gap(d,6);
@@ -2052,14 +2159,14 @@ public class MainActivity extends Activity {
         name.setTypeface(Typeface.SERIF,Typeface.BOLD);
         names.addView(name);
         gap(names,5);
-        names.addView(pill("👣 My Step Counter • v1.1"));
+        names.addView(pill("👣 My Step Counter • v"+UpdateChecker.currentVersion(this)));
         head.addView(names,new LinearLayout.LayoutParams(0,-2,1f));
         c.addView(head);
         gap(c,11);
         c.addView(tv(t("প্রতিদিনের হাঁটার সঙ্গী হিসেবে বানানো — যাতে সুস্থ থাকা সহজ হয়, ইনশাআল্লাহ।",
                 "Built as a daily walking companion, to make staying healthy easier, InshaAllah."),12.5f,false,MUTED));
         LinearLayout info=card(root);
-        String[][] rows={{"📱 Platform","Android"},{"🔨 Build","1"},{"📦 Package","com.mashrafe.stepcounter"},
+        String[][] rows={{"📱 Platform","Android"},{"🔨 Build",String.valueOf(UpdateChecker.currentVersionCode(this))},{"📦 Package","com.mashrafe.stepcounter"},
                 {"🌐 Language",t("বাংলা + English","Bangla + English")}};
         for(String[] r:rows){
             LinearLayout line=row();
@@ -2090,7 +2197,7 @@ public class MainActivity extends Activity {
         pad(list,16,14,16,10);
         list.addView(tv(title,18,true,TEXT));
         gap(list,10);
-        AlertDialog dlg=new AlertDialog.Builder(this,R.style.DialogAnim).setView(list).create();
+        AlertDialog dlg=new AlertDialog.Builder(this,dialogStyle()).setView(list).create();
         for(int i=0;i<labels.length;i++){
             LinearLayout line=row();
             LinearLayout.LayoutParams lp2=lpW(); lp2.bottomMargin=dp(6);
@@ -2142,7 +2249,7 @@ public class MainActivity extends Activity {
         TextView stIcon=tv(pausedNow?"⏸️":"👣",20,false,TEXT);
         stIcon.setGravity(Gravity.CENTER);
         stIcon.setLayoutParams(lp(dp(46),dp(46)));
-        stIcon.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),BORDER,999));
+        stIcon.setBackground(roundBg(iconBg(),BORDER,999));
         stLine.addView(stIcon);
         gapH(stLine,11);
         LinearLayout stMid=col();
@@ -2171,7 +2278,7 @@ public class MainActivity extends Activity {
             appLabels[appSel].substring(2),()->
             showPicker("Appearance",appLabels,appSelF,idx->{
                 sp().edit().putString("appearance",appKeys[idx])
-                        .putBoolean("dark",!appKeys[idx].equals("light")).apply(); render();
+                        .putBoolean("dark",appKeys[idx].equals("dark")||appKeys[idx].equals("mid")).apply(); render();
             }));
 
         settingRow(g,"📏","Distance Unit",t("Distance কোন এককে দেখাবে","Unit for distance"),
@@ -2240,17 +2347,20 @@ public class MainActivity extends Activity {
         settingRow(cn,"🎯","Daily Goal","",fmtInt(Prefs.goal(this))+" Steps",()->
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
                 try{ int gv=Integer.parseInt(v); if(gv>=100&&gv<=100000){
-                    sp().edit().putInt("goal",gv).apply(); StepWidget.updateAll(this); render(); }
+                    sp().edit().putInt("goal",gv).apply(); Db.get(this).recordGoal(Db.today(),gv); StepWidget.updateAll(this); render(); }
                     else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
                 catch(Exception ex){ badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
             }));
         toggleRow(cn,"⏸️",t("Step গোনা বন্ধ রাখুন","Pause counting"),
             t("গাড়িতে থাকলে বন্ধ রাখলে ভুল Step হবে না।","Pause while travelling to avoid false steps."),
             Prefs.paused(this),()->{
-                sp().edit().putBoolean("paused",!Prefs.paused(this)).apply(); render();
+                sp().edit().putBoolean("paused",!Prefs.paused(this)).apply();
+                try{ StepService.refreshNotification(this); }catch(Exception ignored){}
+                render();
             });
         toggleRow(cn,"🔔","Live Notification",
-            t("Notification bar-এ আজকের Steps দেখাবে।","Shows today's steps in the notification bar."),
+            t("Notification bar-এ আজকের Steps দেখাবে। বন্ধ করলেও Step গোনার জন্য ছোট notification থাকতে পারে (Android-এর নিয়ম)।",
+              "Shows today's steps in the notification bar. A minimal counting notification may remain when off (Android rule)."),
             Prefs.liveNotif(this),()->{
                 sp().edit().putBoolean("livenotif",!Prefs.liveNotif(this)).apply();
                 try{ StepService.start(this); }catch(Exception ignored){}
@@ -2314,9 +2424,9 @@ public class MainActivity extends Activity {
             status=t("শেষ চেক: ","Last checked: ")
                 +new SimpleDateFormat("d MMM, h:mm a",Locale.ENGLISH).format(new Date(lastCheck))
                 +(latest.isEmpty()?"":" • Latest: "+latest)
-                +(UpdateChecker.isNewer(latest)?t(" • নতুন Update আছে!"," • Update available!")
+                +(UpdateChecker.isNewer(this,latest)?t(" • নতুন Update আছে!"," • Update available!")
                         :t(" • আপনি সর্বশেষ version-এ আছেন।"," • You are on the latest version."));
-        u.addView(tv(t("বর্তমান Version: ","Current version: ")+UpdateChecker.CURRENT_VERSION,12.5f,true,TEXT));
+        u.addView(tv(t("বর্তমান Version: ","Current version: ")+UpdateChecker.currentVersion(this),12.5f,true,TEXT));
         gap(u,3);
         u.addView(tv(status,12,false,MUTED));
         gap(u,10);
@@ -2349,8 +2459,8 @@ public class MainActivity extends Activity {
         settingRow(pa,"ℹ️","About",t("অ্যাপটা কী কাজে লাগে","What this app is for"),
             expandAbout?"▾":"▸",()->{ expandAbout=!expandAbout; render(); });
         if(expandAbout){
-            pa.addView(tv(t("My Step Counter Version "+UpdateChecker.CURRENT_VERSION+" — প্রতিদিনের Steps, Distance, Calories, Goal, Streak আর Records হিসাব করে, সম্পূর্ণ offline।",
-                    "My Step Counter Version "+UpdateChecker.CURRENT_VERSION+" — daily steps, distance, calories, goal, streak and records, fully offline."),12.5f,false,MUTED));
+            pa.addView(tv(t("My Step Counter Version "+UpdateChecker.currentVersion(this)+" — প্রতিদিনের Steps, Distance, Calories, Goal, Streak আর Records হিসাব করে, সম্পূর্ণ offline।",
+                    "My Step Counter Version "+UpdateChecker.currentVersion(this)+" — daily steps, distance, calories, goal, streak and records, fully offline."),12.5f,false,MUTED));
             gap(pa,6);
         }
         settingRow(pa,"📄",t("Privacy Policy (পুরোটা পড়ুন)","Privacy Policy (read in full)"),"","",()->go("privacy"));
@@ -2358,7 +2468,7 @@ public class MainActivity extends Activity {
     }
     void stayDialog(){
         boolean stay=sp().getBoolean("stay_current",false);
-        new AlertDialog.Builder(this,R.style.DialogAnim).setTitle("Stay")
+        new AlertDialog.Builder(this,dialogStyle()).setTitle("Stay")
             .setMessage(t("বর্তমান version-এই থাকতে চাইলে Update-এর খবর আর দেখাবে না। পরে যেকোনো সময় \"Check For Updates\" চেপে নিজে চেক করতে পারবেন।",
                     "Staying on the current version turns off update alerts. You can still check manually any time."))
             .setPositiveButton(stay?t("Update-এর খবর চালু করুন","Turn update alerts on")
@@ -2369,8 +2479,8 @@ public class MainActivity extends Activity {
     void doUpdateCheck(){
         if(!UpdateChecker.configured()){
             infoDialog("App Update",t(
-                "Update-এর ঠিকানা এখনো বসানো হয়নি। GitHub repo তৈরি করে অ্যাপে তার ঠিকানা বসালেই এখান থেকে নতুন version চেক করা যাবে। এখন আপনি Version "+UpdateChecker.CURRENT_VERSION+" ব্যবহার করছেন।",
-                "The update source is not set up yet. Once the GitHub repo is created and its address is added to the app, updates can be checked here. You are on Version "+UpdateChecker.CURRENT_VERSION+"."));
+                "Update-এর ঠিকানা এখনো বসানো হয়নি। GitHub repo তৈরি করে অ্যাপে তার ঠিকানা বসালেই এখান থেকে নতুন version চেক করা যাবে। এখন আপনি Version "+UpdateChecker.currentVersion(this)+" ব্যবহার করছেন।",
+                "The update source is not set up yet. Once the GitHub repo is created and its address is added to the app, updates can be checked here. You are on Version "+UpdateChecker.currentVersion(this)+"."));
             return;
         }
         Toast.makeText(this,t("Update চেক করা হচ্ছে…","Checking for updates…"),Toast.LENGTH_SHORT).show();
@@ -2378,11 +2488,11 @@ public class MainActivity extends Activity {
             if(!ok){
                 infoDialog("App Update",t("Update চেক করা যায়নি। Internet চালু আছে কিনা দেখে আবার চেষ্টা করুন।",
                         "Could not check for updates. Check your internet and try again."));
-            }else if(UpdateChecker.isNewer(tag)){
+            }else if(UpdateChecker.isNewer(this,tag)){
                 maybeShowUpdateSheet();
             }else{
-                infoDialog("App Update",t("আপনি সর্বশেষ version-এই আছেন (Version "+UpdateChecker.CURRENT_VERSION+")।",
-                        "You are already on the latest version ("+UpdateChecker.CURRENT_VERSION+")."));
+                infoDialog("App Update",t("আপনি সর্বশেষ version-এই আছেন (Version "+UpdateChecker.currentVersion(this)+")।",
+                        "You are already on the latest version ("+UpdateChecker.currentVersion(this)+")."));
             }
             render();
         }));
@@ -2417,7 +2527,19 @@ public class MainActivity extends Activity {
             profile.put("goal",Prefs.goal(this));
             profile.put("age",sp().getInt("age",0));
             profile.put("sex",sp().getString("sex",""));
+            profile.put("height_set",sp().getBoolean("height_set",false));
+            profile.put("weight_set",sp().getBoolean("weight_set",false));
             root.put("profile",profile);
+            JSONObject settings=new JSONObject();
+            for(java.util.Map.Entry<String,?> e:sp().getAll().entrySet()){
+                String k=e.getKey();
+                if(k.startsWith("pending_")||k.startsWith("install_")
+                        ||k.equals("notified_version")) continue;
+                Object v=e.getValue();
+                if(v instanceof String||v instanceof Boolean||v instanceof Integer
+                        ||v instanceof Long||v instanceof Float) settings.put(k,v);
+            }
+            root.put("settings",settings);
             JSONArray days=new JSONArray();
             for(Db.Day d:Db.get(this).allDaysDesc()){
                 JSONObject o=new JSONObject();
@@ -2431,7 +2553,7 @@ public class MainActivity extends Activity {
             root.put("days",days);
             JSONArray sessions=new JSONArray();
             for(String kind:new String[]{"run","walk"}){
-                for(Db.Session ss:Db.get(this).sessions(kind)){
+                for(Db.Session ss:Db.get(this).sessionsAll(kind)){
                     JSONObject o=new JSONObject();
                     o.put("kind",kind); o.put("ts",ss.ts);
                     o.put("duration",ss.durationSec); o.put("steps",ss.steps);
@@ -2461,26 +2583,59 @@ public class MainActivity extends Activity {
         try{ startActivityForResult(i,46); }
         catch(Exception e){ Toast.makeText(this,t("Folder বেছে নেওয়া যাচ্ছে না।","Cannot pick folder."),Toast.LENGTH_SHORT).show(); }
     }
-    void writeAutoBackup(){
+    boolean writeAutoBackup(){
         String folder=sp().getString("auto_backup_folder","");
-        if(folder.isEmpty()) return;
+        if(folder.isEmpty()) return false;
         try{
             Uri treeUri=Uri.parse(folder);
             String docId=android.provider.DocumentsContract.getTreeDocumentId(treeUri);
             Uri parent=android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri,docId);
             String name="my-step-counter-backup-"
                     +new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date())+".json";
+            // list children: remove same-day duplicate, prune old backups
+            Uri children=android.provider.DocumentsContract
+                    .buildChildDocumentsUriUsingTree(treeUri,docId);
+            java.util.List<String[]> found=new ArrayList<>();
+            try(android.database.Cursor cur=getContentResolver().query(children,
+                    new String[]{android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                    null,null,null)){
+                while(cur!=null&&cur.moveToNext()){
+                    String dn=cur.getString(1);
+                    if(dn!=null&&dn.startsWith("my-step-counter-backup-"))
+                        found.add(new String[]{cur.getString(0),dn});
+                }
+            }catch(Exception ignored){}
+            for(String[] f:found){
+                if(f[1].equals(name)){
+                    try{ android.provider.DocumentsContract.deleteDocument(
+                            getContentResolver(),
+                            android.provider.DocumentsContract
+                                .buildDocumentUriUsingTree(treeUri,f[0]));
+                    }catch(Exception ignored){}
+                }
+            }
+            java.util.Collections.sort(found,(a,b)->b[1].compareTo(a[1]));
+            for(int i=10;i<found.size();i++){
+                try{ android.provider.DocumentsContract.deleteDocument(
+                        getContentResolver(),
+                        android.provider.DocumentsContract
+                            .buildDocumentUriUsingTree(treeUri,found.get(i)[0]));
+                }catch(Exception ignored){}
+            }
             Uri file=android.provider.DocumentsContract.createDocument(
                     getContentResolver(),parent,"application/json",name);
-            if(file==null) return;
+            if(file==null) return false;
             try(OutputStream os=getContentResolver().openOutputStream(file)){
                 os.write(backupJson().getBytes("UTF-8"));
             }
             sp().edit().putLong("last_backup_at",System.currentTimeMillis())
                     .putLong("last_auto_backup_at",System.currentTimeMillis()).apply();
-        }catch(Exception ignored){}
+            return true;
+        }catch(Exception e){ return false; }
     }
     void checkAutoBackup(){
+        BackupUtil.schedule(this);
         String folder=sp().getString("auto_backup_folder","");
         if(folder.isEmpty()) return;
         long last=sp().getLong("last_auto_backup_at",0);
@@ -2493,9 +2648,8 @@ public class MainActivity extends Activity {
     void checkBackupReminder(){
         if(!sp().getBoolean("backup_reminder",true)) return;
         long last=sp().getLong("last_backup_at",0);
-        if(last==0) last=sp().getLong("first_open_at",System.currentTimeMillis());
-        if(sp().getLong("first_open_at",0)==0)
-            sp().edit().putLong("first_open_at",System.currentTimeMillis()).apply();
+        if(last==0) last=sp().getLong("first_open_at",0);
+        if(last==0) return; // true first open: Setup first, reminder later
         if(System.currentTimeMillis()-last>30L*86400000
                 &&System.currentTimeMillis()-sp().getLong("backup_reminded_at",0)>86400000L){
             sp().edit().putLong("backup_reminded_at",System.currentTimeMillis()).apply();
@@ -2529,7 +2683,7 @@ public class MainActivity extends Activity {
                 +"\n"+t("Run/Walk: ","Runs/walks: ")+(sessions==null?0:sessions.length())
                 +"\n\n"+t("ফিরিয়ে আনলে Backup-এর তথ্য যোগ হবে; একই দিনে বেশি Steps-টাই থাকবে।",
                         "Restoring merges data; for the same day the higher step count is kept.");
-            new AlertDialog.Builder(this,R.style.DialogAnim)
+            new AlertDialog.Builder(this,dialogStyle())
                 .setTitle(t("Backup ফিরিয়ে আনবেন?","Restore this backup?"))
                 .setMessage(msg)
                 .setPositiveButton(t("হ্যাঁ, ফিরিয়ে আনুন","Yes, restore"),(d,w)->applyRestore(root))
@@ -2576,16 +2730,48 @@ public class MainActivity extends Activity {
                     sessionCount++;
                 }
             }
+            JSONArray weights=root.optJSONArray("weights");
+            if(weights!=null){
+                java.util.Set<Long> haveW=new java.util.HashSet<>();
+                for(double[] w:Db.get(this).weightLog()) haveW.add((long)w[0]);
+                for(int i=0;i<weights.length();i++){
+                    JSONObject o=weights.getJSONObject(i);
+                    if(!haveW.contains(o.optLong("ts")))
+                        Db.get(this).addWeightAt(o.optLong("ts"),(float)o.optDouble("kg"));
+                }
+            }
+            JSONObject settings=root.optJSONObject("settings");
+            if(settings!=null){
+                SharedPreferences.Editor ed=sp().edit();
+                java.util.Iterator<String> keys=settings.keys();
+                while(keys.hasNext()){
+                    String k=keys.next(); Object v=settings.get(k);
+                    if(v instanceof Boolean) ed.putBoolean(k,(Boolean)v);
+                    else if(v instanceof Integer) ed.putInt(k,(Integer)v);
+                    else if(v instanceof Long) ed.putLong(k,(Long)v);
+                    else if(v instanceof Double) ed.putFloat(k,((Double)v).floatValue());
+                    else if(v instanceof String) ed.putString(k,(String)v);
+                }
+                ed.apply();
+            }
             JSONObject profile=root.optJSONObject("profile");
             if(profile!=null){
-                sp().edit()
+                SharedPreferences.Editor ed=sp().edit()
                     .putString("name",profile.optString("name",Prefs.name(this)))
-                    .putFloat("height",(float)profile.optDouble("height",Prefs.heightCm(this)))
-                    .putFloat("weight",(float)profile.optDouble("weight",Prefs.weightKg(this)))
                     .putInt("goal",profile.optInt("goal",Prefs.goal(this)))
                     .putInt("age",profile.optInt("age",sp().getInt("age",0)))
-                    .putString("sex",profile.optString("sex",sp().getString("sex","")))
-                    .apply();
+                    .putString("sex",profile.optString("sex",sp().getString("sex","")));
+                if(profile.has("height_set")){
+                    ed.putBoolean("height_set",profile.optBoolean("height_set"));
+                    if(profile.optBoolean("height_set"))
+                        ed.putFloat("height",(float)profile.optDouble("height"));
+                }
+                if(profile.has("weight_set")){
+                    ed.putBoolean("weight_set",profile.optBoolean("weight_set"));
+                    if(profile.optBoolean("weight_set"))
+                        ed.putFloat("weight",(float)profile.optDouble("weight"));
+                }
+                ed.apply();
             }
             StepWidget.updateAll(this);
             Toast.makeText(this,t("✅ ফিরিয়ে আনা হয়েছে: ","✅ Restored: ")
@@ -2640,10 +2826,13 @@ public class MainActivity extends Activity {
             }catch(Exception ignored){}
             sp().edit().putString("auto_backup_folder",uri.toString()).apply();
             new Thread(()->{
-                writeAutoBackup();
+                boolean ok=writeAutoBackup();
                 handler.post(()->{
-                    Toast.makeText(this,t("✅ Auto Backup Folder বসানো হয়েছে, প্রথম Backup রাখা হয়েছে।",
-                            "✅ Auto Backup folder set, first backup written."),Toast.LENGTH_LONG).show();
+                    Toast.makeText(this,ok?t("✅ Auto Backup Folder বসানো হয়েছে, প্রথম Backup রাখা হয়েছে।",
+                            "✅ Auto Backup folder set, first backup written.")
+                            :t("Folder বসানো হয়েছে, কিন্তু প্রথম Backup লেখা যায়নি। Folder-এর অনুমতি দেখুন।",
+                              "Folder set, but the first backup could not be written. Check folder permission."),
+                            Toast.LENGTH_LONG).show();
                     render();
                 });
             }).start();
@@ -2752,7 +2941,7 @@ public class MainActivity extends Activity {
             panel.addView(line);
         }
         gap(panel,8);
-        TextView foot=tv("My Step Counter v1.1 • "+t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy"),11,false,MUTED);
+        TextView foot=tv("My Step Counter v"+UpdateChecker.currentVersion(this)+" • "+t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy"),11,false,MUTED);
         foot.setGravity(Gravity.CENTER);
         panel.addView(foot);
         return outer;
@@ -2835,8 +3024,11 @@ public class MainActivity extends Activity {
         boolean goalOn=sp().getBoolean("rem_goal_on",true);
         int gh=sp().getInt("rem_goal_h",20), gm=sp().getInt("rem_goal_m",0);
         toggleRow(c,"🎯",t("Goal Reminder","Goal Reminder"),
-            t("Goal বাকি থাকলে সন্ধ্যায় মনে করিয়ে দেবে। পূরণ হয়ে গেলে আসবে না।",
-              "An evening nudge if your goal is not met yet. Silent if already done."),
+            notifPermOk()
+              ?t("Goal বাকি থাকলে সন্ধ্যায় মনে করিয়ে দেবে। পূরণ হয়ে গেলে আসবে না।",
+                "An evening nudge if your goal is not met yet. Silent if already done.")
+              :t("⚠️ Notification permission বন্ধ — চালু না করলে Reminder আসবে না। চালু করতে এখানে চাপুন।",
+                "⚠️ Notification permission is off — reminders will not arrive. Tap to enable."),
             goalOn,()->{
                 sp().edit().putBoolean("rem_goal_on",!goalOn).apply();
                 if(!goalOn) enableNotifications();
@@ -2892,11 +3084,9 @@ public class MainActivity extends Activity {
         android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
         boolean battOk=pm!=null&&pm.isIgnoringBatteryOptimizations(getPackageName());
         permRow(c,"👣","Physical Activity",
-            t("Step গোনার জন্য জরুরি।","Essential for counting steps."),actOk,()->
-            requestPermissions(new String[]{Manifest.permission.ACTIVITY_RECOGNITION},7));
+            t("Step গোনার জন্য জরুরি।","Essential for counting steps."),actOk,this::enableCounting);
         permRow(c,"🔔","Notifications",
-            t("Goal, Reminder আর Live Steps-এর জন্য।","For goal, reminders and live steps."),notifOk,()->
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},7));
+            t("Goal, Reminder আর Live Steps-এর জন্য।","For goal, reminders and live steps."),notifOk,this::enableNotifications);
         permRow(c,"🔋",t("Battery Restriction বন্ধ","Battery Restriction Off"),
             t("ফোন যাতে background-এ গোনা বন্ধ না করে।","Stops the phone killing background counting."),battOk,()->{
                 try{
@@ -2909,8 +3099,11 @@ public class MainActivity extends Activity {
         permRow(c,"📍","Location (GPS)",
             t("শুধু GPS Route আর আবহাওয়ার জন্য, আপনি চালু করলেই। বন্ধ থাকলে লাগে না। Location কোথাও পাঠানো হয় না — শুধু আবহাওয়া/Map-এর ছবি আনার সময় দরকারি অংশটুকু যায়।",
               "Only for GPS route and weather, when you turn them on. Location is never uploaded except the minimum needed for weather/map tiles."),
-            locOk,()->requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION},9));
+            locOk,()->explainThenRequest(t("📍 Location চালু করুন","📍 Enable location"),
+                t("শুধু GPS Route আর আবহাওয়ার জন্য Location লাগবে। আপনি চালু না করলে ব্যবহার হবে না, তথ্য কোথাও পাঠানো হবে না। পরের ধাপে ফোন জিজ্ঞেস করলে Allow চাপুন।",
+                  "Location is only for GPS route and weather, when you enable them. Tap Allow on the next screen."),
+                new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION},9));
         permRow(c,"🌐","Internet",
             t("শুধু Update চেক, আবহাওয়া আর Map-এর ছবির জন্য। Step গোনা ও তথ্য সম্পূর্ণ offline।",
               "Only for update check, weather and map tiles. Counting and data are fully offline."),true,null);
@@ -2932,7 +3125,7 @@ public class MainActivity extends Activity {
         TextView tIcon=tv(icon,20,false,TEXT);
         tIcon.setGravity(Gravity.CENTER);
         tIcon.setLayoutParams(lp(dp(44),dp(44)));
-        tIcon.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,13));
+        tIcon.setBackground(roundBg(iconBg(),0,13));
         line.addView(tIcon);
         gapH(line,10);
         LinearLayout mid=col();
@@ -3008,17 +3201,28 @@ public class MainActivity extends Activity {
     boolean metronomeOn=false;
     long countdownEndAt=0;
     String countdownKind="";
+    boolean ttsReady=false;
+    final java.util.List<String> ttsQueue=new ArrayList<>();
     void speak(String text){
         try{
             if(tts==null){
                 tts=new android.speech.tts.TextToSpeech(this,status->{
                     if(status==android.speech.tts.TextToSpeech.SUCCESS&&tts!=null){
-                        tts.setLanguage(bn()?new Locale("bn","BD"):Locale.ENGLISH);
-                    }
+                        int r=tts.setLanguage(bn()?new Locale("bn","BD"):Locale.ENGLISH);
+                        if(r==android.speech.tts.TextToSpeech.LANG_MISSING_DATA
+                                ||r==android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED){
+                            tts.setLanguage(Locale.ENGLISH);
+                        }
+                        ttsReady=true;
+                        for(String q:ttsQueue)
+                            tts.speak(q,android.speech.tts.TextToSpeech.QUEUE_ADD,null,"run");
+                        ttsQueue.clear();
+                    }else beep(250);
                 });
             }
-            if(tts!=null) tts.speak(text,android.speech.tts.TextToSpeech.QUEUE_ADD,null,"run");
-        }catch(Exception ignored){}
+            if(ttsReady) tts.speak(text,android.speech.tts.TextToSpeech.QUEUE_ADD,null,"run");
+            else ttsQueue.add(text);
+        }catch(Exception e){ beep(250); }
     }
     void beep(int ms){
         try{
@@ -3042,17 +3246,39 @@ public class MainActivity extends Activity {
         return Math.max(0,(now-start-pausedMs)/1000);
     }
     boolean sessionPaused(String kind){ return sp().getLong(kind+"_pause_start",0)>0; }
+    long cumulativeSteps(){
+        long total=0;
+        for(Db.Day d:Db.get(this).allDaysDesc()) total+=d.steps;
+        return total;
+    }
+    /** Session steps: cumulative counter (midnight-safe), pause excluded. */
+    int sessionSteps(String kind){
+        long startCum=sp().getLong(kind+"_start_cum",-1);
+        if(startCum<0){ // legacy session started before 1.4
+            return Math.max(0,Db.get(this).day(Db.today()).steps
+                    -sp().getInt(kind+"_start_steps",0));
+        }
+        long excluded=sp().getLong(kind+"_paused_steps",0);
+        long pauseCum=sp().getLong(kind+"_pause_cum",-1);
+        if(pauseCum>=0) excluded+=Math.max(0,cumulativeSteps()-pauseCum);
+        return (int)Math.max(0,cumulativeSteps()-startCum-excluded);
+    }
     void pauseSession(String kind){
         if(!sessionPaused(kind))
-            sp().edit().putLong(kind+"_pause_start",System.currentTimeMillis()).apply();
+            sp().edit().putLong(kind+"_pause_start",System.currentTimeMillis())
+                    .putLong(kind+"_pause_cum",cumulativeSteps()).apply();
         StepService.refreshNotification(this);
     }
     void resumeSession(String kind){
         long ps=sp().getLong(kind+"_pause_start",0);
         if(ps>0){
+            long pauseCum=sp().getLong(kind+"_pause_cum",-1);
+            long excluded=sp().getLong(kind+"_paused_steps",0);
+            if(pauseCum>=0) excluded+=Math.max(0,cumulativeSteps()-pauseCum);
             sp().edit().putLong(kind+"_paused_ms",
                     sp().getLong(kind+"_paused_ms",0)+(System.currentTimeMillis()-ps))
-                    .remove(kind+"_pause_start").apply();
+                    .putLong(kind+"_paused_steps",excluded)
+                    .remove(kind+"_pause_start").remove(kind+"_pause_cum").apply();
         }
         StepService.refreshNotification(this);
     }
@@ -3117,7 +3343,7 @@ public class MainActivity extends Activity {
         // speed samples for graph (every ~10s)
         if(elapsedSec>0&&elapsedSec%10==0&&sp().getLong(kind+"_last_sample",0)!=elapsedSec){
             sp().edit().putLong(kind+"_last_sample",elapsedSec).apply();
-            float cadence=sp().getFloat("last_cadence",0);
+            float cadence=Prefs.currentCadence(this);
             double kmh=cadence*Prefs.strideM(this)*60/1000.0;
             String samples=sp().getString(kind+"_speed_samples","");
             samples=samples.isEmpty()?String.valueOf(Math.round(kmh*10))
@@ -3141,8 +3367,20 @@ public class MainActivity extends Activity {
         return t("🚶 হাঁটা ","🚶 Walk ")+round+"/"+rounds+" • "+fmtDuration(cycle-inCycle);
     }
     void startSession(String kind){
+        String other=kind.equals("run")?"walk":"run";
+        if(sp().getLong(other+"_start_ts",0)>0){
+            Toast.makeText(this,t("আগে চলমান "+(other.equals("run")?"Run":"Walk")
+                    +" শেষ করুন — একসাথে দুটো চলবে না।",
+                    "Finish the current "+other+" first — both cannot run together."),
+                    Toast.LENGTH_LONG).show();
+            go(other.equals("run")?"running":"walking");
+            return;
+        }
         sp().edit()
             .putLong(kind+"_start_ts",System.currentTimeMillis())
+            .putLong(kind+"_start_cum",cumulativeSteps())
+            .putLong(kind+"_paused_steps",0)
+            .remove(kind+"_pause_cum")
             .putInt(kind+"_start_steps",Db.get(this).day(Db.today()).steps)
             .putLong(kind+"_paused_ms",0)
             .remove(kind+"_pause_start")
@@ -3158,7 +3396,7 @@ public class MainActivity extends Activity {
     void stopAndSaveSession(String kind){
         long start=sp().getLong(kind+"_start_ts",0);
         long dur=sessionElapsedSec(kind);
-        int steps=Math.max(0,Db.get(this).day(Db.today()).steps-sp().getInt(kind+"_start_steps",0));
+        int steps=sessionSteps(kind);
         double distM=Prefs.distanceM(this,steps);
         long id=Db.get(this).addSession(kind,start,(int)dur,steps,distM);
         String route=sp().getString("session_route","");
@@ -3172,7 +3410,7 @@ public class MainActivity extends Activity {
         // effort rating dialog
         final long sessionId=id;
         String[] efforts={"1 😌","2","3","4","5 🙂","6","7","8 😤","9","10 🥵"};
-        new AlertDialog.Builder(this,R.style.DialogAnim)
+        new AlertDialog.Builder(this,dialogStyle())
             .setTitle(t("✅ সেভ হয়েছে! কতটা কষ্ট হলো? (Effort)","✅ Saved! How hard was it? (Effort)"))
             .setMessage(fmtDuration(dur)+" • "+Prefs.formatDistanceM(this,distM)
                     +" • Pace "+fmtPace(distM,dur))
@@ -3186,6 +3424,8 @@ public class MainActivity extends Activity {
     }
     void clearSession(String kind){
         sp().edit().remove(kind+"_start_ts").remove(kind+"_start_steps")
+                .remove(kind+"_start_cum").remove(kind+"_paused_steps")
+                .remove(kind+"_pause_cum")
                 .remove(kind+"_paused_ms").remove(kind+"_pause_start")
                 .remove(kind+"_splits").remove(kind+"_speed_samples").apply();
     }
@@ -3198,7 +3438,7 @@ public class MainActivity extends Activity {
         head.addView(tv(t("🌤️ আবহাওয়া","🌤️ Weather"),15.5f,true,TEXT),
                 new LinearLayout.LayoutParams(0,-2,1f));
         TextView refresh=tv("🔄",16,false,ACCENT2);
-        refresh.setOnClickListener(v->fetchWeather(true));
+        refresh.setOnClickListener(v->{ Weather.setEnabled(this,true); fetchWeather(true); });
         head.addView(refresh);
         c.addView(head);
         gap(c,6);
@@ -3241,9 +3481,12 @@ public class MainActivity extends Activity {
         locBtn.setOnClickListener(v->{
             if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                     !=PackageManager.PERMISSION_GRANTED){
-                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION},9);
-            }else fetchWeather(true);
+                explainThenRequest(t("📍 আবহাওয়ার Location","📍 Weather location"),
+                    t("আপনার জায়গার আবহাওয়া আনতে Location permission লাগবে। শুধু আবহাওয়ার জন্যই ব্যবহার হবে। পরের ধাপে ফোন জিজ্ঞেস করলে Allow চাপুন।",
+                      "Weather for your place needs Location permission. Tap Allow on the next screen."),
+                    new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION},9);
+            }else { Weather.setEnabled(this,true); fetchWeather(true); }
         });
         locBtn.setSingleLine(true);
         locBtn.setTextSize(ts(13));
@@ -3291,7 +3534,7 @@ public class MainActivity extends Activity {
         head.addView(pill("● Offline"));
         c.addView(head);
         gap(c,8);
-        float cadence=sp().getFloat("last_cadence",0);
+        float cadence=Prefs.currentCadence(this);
         String[][] todayRows={
             {t("আজকের সময় (আনুমানিক)","Time today (approx.)"),fmtDuration(todaySec)},
             {t("আজকের দূরত্ব","Distance today"),Prefs.formatDistanceM(this,todayDistM)},
@@ -3328,8 +3571,13 @@ public class MainActivity extends Activity {
             gpsOn,()->{
                 if(!gpsOn&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                         !=PackageManager.PERMISSION_GRANTED){
-                    requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION},9);
+                    sp().edit().putBoolean("gps_pending",true).apply();
+                    explainThenRequest(t("🛰️ GPS Route চালু করুন","🛰️ Enable GPS route"),
+                        t("GPS Route-এর জন্য Location permission লাগবে। শুধু Run/Walk-এর সময় Route আঁকা হবে, তথ্য ফোনেই থাকবে। পরের ধাপে ফোন জিজ্ঞেস করলে Allow চাপুন।",
+                          "GPS route needs Location permission, only during runs/walks. Tap Allow on the next screen."),
+                        new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION},9);
+                    return;
                 }
                 sp().edit().putBoolean("gps_enabled",!gpsOn).apply();
                 StepService.refreshNotification(this);
@@ -3353,12 +3601,15 @@ public class MainActivity extends Activity {
             TextView ready=tv(t("প্রস্তুত হোন…","Get ready…"),14,false,MUTED);
             ready.setGravity(Gravity.CENTER);
             sc.addView(ready);
-            if(remain<=1){
-                handler.postDelayed(()->{ countdownEndAt=0; startSession(kind); },1000);
+            if(remain<=1&&!countdownScheduled){
+                countdownScheduled=true;
+                handler.postDelayed(()->{
+                    countdownScheduled=false; countdownEndAt=0; startSession(kind);
+                },1000);
             }
         }else if(active){
             long elapsedSec=sessionElapsedSec(kind);
-            int sessionSteps=Math.max(0,today.steps-sp().getInt(kind+"_start_steps",0));
+            int sessionSteps=sessionSteps(kind);
             double distM=Prefs.distanceM(this,sessionSteps);
             // auto-pause / auto-resume
             if(sp().getBoolean("auto_pause",false)){
@@ -3531,7 +3782,7 @@ public class MainActivity extends Activity {
             big,()->{ sp().edit().putBoolean("big_number",!big).apply(); render(); });
         toggleRow(tools,"🎼","Metronome",
             t("তালে তালে শব্দ হবে (Run Settings-এ গতি বদলান)।","Beeps at your set cadence (change in Run Settings)."),
-            metronomeOn,()->{ metronomeOn=!metronomeOn; if(metronomeOn) metronomeTick(); render(); });
+            metronomeOn,()->{ if(metronomeOn) stopMetronome(); else { metronomeOn=true; metronomeTick(); } render(); });
         LinearLayout navRow=row();
         Button rsBtn=btn("⚙️ Run Settings",false);
         rsBtn.setOnClickListener(v->go("runsettings"));
@@ -3569,6 +3820,17 @@ public class MainActivity extends Activity {
                     12,false,MUTED));
             if(ss.notes!=null&&!ss.notes.isEmpty())
                 mid.addView(tv("📝 "+ss.notes,12,false,MUTED));
+            if(ss.photoUri!=null&&!ss.photoUri.isEmpty()){
+                try{
+                    ImageView ph=new ImageView(this);
+                    ph.setImageURI(Uri.parse(ss.photoUri));
+                    ph.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    LinearLayout.LayoutParams php=lpW(); php.height=dp(160);
+                    php.topMargin=dp(8);
+                    ph.setLayoutParams(php);
+                    mid.addView(ph);
+                }catch(Exception ignored){}
+            }
             line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
             line.addView(tv(Prefs.formatDistanceM(this,ss.distanceM),15,true,ACCENT2));
             r.addView(line);
@@ -3589,9 +3851,11 @@ public class MainActivity extends Activity {
     }
     void metronomeTick(){
         if(!metronomeOn) return;
+        final int gen=++metronomeGen;
         beep(80);
         int bpm=sp().getInt("metronome_bpm",170);
-        handler.postDelayed(this::metronomeTick,Math.max(200,60000/Math.max(60,bpm)));
+        handler.postDelayed(()->{ if(metronomeOn&&gen==metronomeGen) metronomeTick(); },
+                Math.max(200,60000/Math.max(60,bpm)));
     }
 
     // ---------- RUN SETTINGS ----------
@@ -3602,31 +3866,31 @@ public class MainActivity extends Activity {
             sp().getFloat("target_dist_km",0)>0?Prefs.formatDistanceM(this,sp().getFloat("target_dist_km",0)*1000):t("বন্ধ","Off"),
             ()->inputDialog(t("Distance Target (km, 0 = বন্ধ)","Distance target (km, 0 = off)"),
                 String.valueOf(sp().getFloat("target_dist_km",0)),true,v->{
-                    try{ sp().edit().putFloat("target_dist_km",Float.parseFloat(v)).apply(); render(); }catch(Exception ignored){}
+                    try{ sp().edit().putFloat("target_dist_km",Math.max(0,Float.parseFloat(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
                 }));
         settingRow(c,"⏱️",t("Time Target","Time Target"),t("মিনিটে","In minutes"),
             sp().getInt("target_time_min",0)>0?bnNum(String.valueOf(sp().getInt("target_time_min",0)))+" min":t("বন্ধ","Off"),
             ()->inputDialog(t("Time Target (মিনিট, 0 = বন্ধ)","Time target (minutes, 0 = off)"),
                 String.valueOf(sp().getInt("target_time_min",0)),true,v->{
-                    try{ sp().edit().putInt("target_time_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                    try{ sp().edit().putInt("target_time_min",Math.max(0,Integer.parseInt(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
                 }));
         settingRow(c,"🔥",t("Calories Target","Calories Target"),t("এক Run-এ কত kcal","kcal per run"),
             sp().getInt("cal_target",0)>0?sp().getInt("cal_target",0)+" kcal":t("বন্ধ","Off"),
             ()->inputDialog("Calories Target (kcal, 0 = off)",
                 String.valueOf(sp().getInt("cal_target",0)),true,v->{
-                    try{ sp().edit().putInt("cal_target",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                    try{ sp().edit().putInt("cal_target",Math.max(0,Integer.parseInt(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
                 }));
         settingRow(c,"📅",t("সাপ্তাহিক Run Goal","Weekly Run Goal"),t("সপ্তাহে মোট কত km দৌড়","Total run km per week"),
             sp().getFloat("weekly_run_km",0)>0?sp().getFloat("weekly_run_km",0)+" km":t("বন্ধ","Off"),
             ()->inputDialog(t("সাপ্তাহিক Goal (km, 0 = বন্ধ)","Weekly goal (km, 0 = off)"),
                 String.valueOf(sp().getFloat("weekly_run_km",0)),true,v->{
-                    try{ sp().edit().putFloat("weekly_run_km",Float.parseFloat(v)).apply(); render(); }catch(Exception ignored){}
+                    try{ sp().edit().putFloat("weekly_run_km",Math.max(0,Float.parseFloat(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
                 }));
         settingRow(c,"🏆",t("মাসিক Challenge","Monthly Challenge"),t("মাসে মোট কত km","Total km this month"),
             sp().getFloat("monthly_km",0)>0?sp().getFloat("monthly_km",0)+" km":t("বন্ধ","Off"),
             ()->inputDialog(t("মাসিক Challenge (km, 0 = বন্ধ)","Monthly challenge (km, 0 = off)"),
                 String.valueOf(sp().getFloat("monthly_km",0)),true,v->{
-                    try{ sp().edit().putFloat("monthly_km",Float.parseFloat(v)).apply(); render(); }catch(Exception ignored){}
+                    try{ sp().edit().putFloat("monthly_km",Math.max(0,Float.parseFloat(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
                 }));
 
         LinearLayout c2=card(root);
@@ -3644,7 +3908,7 @@ public class MainActivity extends Activity {
         settingRow(c2,"🎼","Metronome গতি (BPM)",t("তালের গতি","Beat speed"),
             String.valueOf(sp().getInt("metronome_bpm",170)),
             ()->inputDialog("Metronome BPM (120-200)",String.valueOf(sp().getInt("metronome_bpm",170)),true,v->{
-                try{ int b=Integer.parseInt(v); if(b>=60&&b<=240){ sp().edit().putInt("metronome_bpm",b).apply(); render(); } }catch(Exception ignored){}
+                try{ int b=Integer.parseInt(v); if(b>=60&&b<=240){ sp().edit().putInt("metronome_bpm",b).apply(); render(); } }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
             }));
         settingRow(c2,"📏",t("Distance Alert","Distance Alert"),t("কত মিটার পর পর কাঁপুনি","Vibrate every X meters"),
             sp().getInt("dist_alert_m",500)>0?sp().getInt("dist_alert_m",500)+" m":t("বন্ধ","Off"),
@@ -3656,23 +3920,23 @@ public class MainActivity extends Activity {
             sp().getInt("pace_target_sec",0)>0?fmtDuration(sp().getInt("pace_target_sec",0))+" /km":t("বন্ধ","Off"),
             ()->inputDialog("Pace target (seconds per km, 0 = off; 360 = 6:00/km)",
                 String.valueOf(sp().getInt("pace_target_sec",0)),true,v->{
-                    try{ sp().edit().putInt("pace_target_sec",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                    try{ sp().edit().putInt("pace_target_sec",Math.max(0,Integer.parseInt(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
                 }));
         settingRow(c2,"💧",t("পানি পানের Reminder","Hydration Reminder"),t("Run-এর সময় কত মিনিট পর পর","Every X minutes during a run"),
             sp().getInt("hydration_min",0)>0?bnNum(String.valueOf(sp().getInt("hydration_min",0)))+" min":t("বন্ধ","Off"),
             ()->inputDialog(t("কত মিনিট পর পর (0 = বন্ধ)","Every X minutes (0 = off)"),
                 String.valueOf(sp().getInt("hydration_min",0)),true,v->{
-                    try{ sp().edit().putInt("hydration_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                    try{ sp().edit().putInt("hydration_min",Math.max(0,Integer.parseInt(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
                 }));
         settingRow(c2,"🔥","Warm Up",t("শুরুতে কত মিনিট","Minutes at the start"),
             sp().getInt("warmup_min",0)>0?bnNum(String.valueOf(sp().getInt("warmup_min",0)))+" min":t("বন্ধ","Off"),
             ()->inputDialog("Warm Up (minutes, 0 = off)",String.valueOf(sp().getInt("warmup_min",0)),true,v->{
-                try{ sp().edit().putInt("warmup_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                try{ sp().edit().putInt("warmup_min",Math.max(0,Integer.parseInt(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
             }));
         settingRow(c2,"🧊","Cool Down",t("লক্ষ্য পূরণের পর মনে করিয়ে দেবে","Reminds after target is reached"),
             sp().getInt("cooldown_min",0)>0?bnNum(String.valueOf(sp().getInt("cooldown_min",0)))+" min":t("বন্ধ","Off"),
             ()->inputDialog("Cool Down (minutes, 0 = off)",String.valueOf(sp().getInt("cooldown_min",0)),true,v->{
-                try{ sp().edit().putInt("cooldown_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                try{ sp().edit().putInt("cooldown_min",Math.max(0,Integer.parseInt(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
             }));
 
         LinearLayout c3=card(root);
@@ -3680,17 +3944,17 @@ public class MainActivity extends Activity {
         settingRow(c3,"🏃",t("দৌড়ের সময়","Run minutes"),t("প্রতি ধাপে","Each round"),
             bnNum(String.valueOf(sp().getInt("interval_run_min",0)))+" min",
             ()->inputDialog("Run minutes (0 = off)",String.valueOf(sp().getInt("interval_run_min",0)),true,v->{
-                try{ sp().edit().putInt("interval_run_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                try{ sp().edit().putInt("interval_run_min",Math.max(0,Integer.parseInt(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
             }));
         settingRow(c3,"🚶",t("হাঁটার সময়","Walk minutes"),t("প্রতি ধাপে","Each round"),
             bnNum(String.valueOf(sp().getInt("interval_walk_min",0)))+" min",
             ()->inputDialog("Walk minutes (0 = off)",String.valueOf(sp().getInt("interval_walk_min",0)),true,v->{
-                try{ sp().edit().putInt("interval_walk_min",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                try{ sp().edit().putInt("interval_walk_min",Math.max(0,Integer.parseInt(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
             }));
         settingRow(c3,"🔁",t("কতবার (Rounds)","Rounds"),t("মোট ধাপ","Total rounds"),
             bnNum(String.valueOf(sp().getInt("interval_rounds",0))),
             ()->inputDialog("Rounds (0 = off)",String.valueOf(sp().getInt("interval_rounds",0)),true,v->{
-                try{ sp().edit().putInt("interval_rounds",Integer.parseInt(v)).apply(); render(); }catch(Exception ignored){}
+                try{ sp().edit().putInt("interval_rounds",Math.max(0,Integer.parseInt(v))).apply(); render(); }catch(Exception ex){ badInput(t("ঠিক সংখ্যা লিখুন (0 = বন্ধ)।","Enter a valid number (0 = off).")); }
             }));
 
         LinearLayout c4=card(root);
@@ -3721,8 +3985,13 @@ public class MainActivity extends Activity {
             gpsOn,()->{
                 if(!gpsOn&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                         !=PackageManager.PERMISSION_GRANTED){
-                    requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION},9);
+                    sp().edit().putBoolean("gps_pending",true).apply();
+                    explainThenRequest(t("🛰️ GPS Route চালু করুন","🛰️ Enable GPS route"),
+                        t("GPS Route-এর জন্য Location permission লাগবে। শুধু Run/Walk-এর সময় Route আঁকা হবে, তথ্য ফোনেই থাকবে। পরের ধাপে ফোন জিজ্ঞেস করলে Allow চাপুন।",
+                          "GPS route needs Location permission, only during runs/walks. Tap Allow on the next screen."),
+                        new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION},9);
+                    return;
                 }
                 sp().edit().putBoolean("gps_enabled",!gpsOn).apply();
                 StepService.refreshNotification(this); render();
@@ -3912,8 +4181,7 @@ public class MainActivity extends Activity {
                     if(parts.length<3) continue;
                     sb.append("<trkpt lat=\"").append(parts[0]).append("\" lon=\"").append(parts[1])
                       .append("\"><time>")
-                      .append(new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'",Locale.US)
-                              .format(new Date(Long.parseLong(parts[2]))))
+                      .append(gpxTime(Long.parseLong(parts[2])))
                       .append("</time></trkpt>\n");
                 }
                 sb.append("</trkseg></trk>\n");
@@ -3933,6 +4201,11 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    String gpxTime(long ts){
+        SimpleDateFormat f=new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'",Locale.US);
+        f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return f.format(new Date(ts));
+    }
     // ---------- GUIDES ----------
     void screenGuides(LinearLayout root){
         LinearLayout c=card(root);
@@ -3991,12 +4264,16 @@ public class MainActivity extends Activity {
         plan.addView(intervalBtn,lpW());
     }
     void breathingCycle(TextView view,int step){
+        final int gen=step==0?++breathingGen:breathingGen;
         if(step>=12){ view.setText(t("✅ শেষ! ভালো লাগছে তো?","✅ Done! Feeling calm?")); return; }
         String[] phases={t("🌬️ শ্বাস নিন…","🌬️ Breathe in…"),
                 t("✋ ধরে রাখুন…","✋ Hold…"),t("😮‍💨 ছাড়ুন…","😮‍💨 Breathe out…")};
         view.setText(phases[step%3]);
         beep(120);
-        handler.postDelayed(()->breathingCycle(view,step+1),4000);
+        handler.postDelayed(()->{
+            if(gen==breathingGen&&screen.equals("guides")&&view.isAttachedToWindow())
+                breathingCycle(view,step+1);
+        },4000);
     }
 
     // ---------- SESSION ACTIONS / SHARE / MAP ----------
@@ -4009,7 +4286,7 @@ public class MainActivity extends Activity {
         items.add(t("📷 ছবি যোগ করুন","📷 Attach photo"));
         items.add(t("✏️ ঠিক করুন (সময়/দূরত্ব)","✏️ Fix time/distance"));
         items.add(t("🗑️ মুছে ফেলুন","🗑️ Delete"));
-        new AlertDialog.Builder(this,R.style.DialogAnim)
+        new AlertDialog.Builder(this,dialogStyle())
             .setTitle(new SimpleDateFormat("d MMM yyyy, h:mm a",Locale.ENGLISH).format(new Date(ss.ts))
                     +" • "+Prefs.formatDistanceM(this,ss.distanceM))
             .setItems(items.toArray(new String[0]),(d,w)->{
@@ -4022,7 +4299,7 @@ public class MainActivity extends Activity {
                     });
                 else if(chosen.contains("Effort")){
                     String[] efforts={"1 😌","2","3","4","5 🙂","6","7","8 😤","9","10 🥵"};
-                    new AlertDialog.Builder(this,R.style.DialogAnim)
+                    new AlertDialog.Builder(this,dialogStyle())
                         .setTitle(t("কতটা কষ্ট হলো?","How hard was it?"))
                         .setItems(efforts,(d2,w2)->{
                             Db.get(this).updateSession(ss.id,null,w2+1,null,null,0); render();
@@ -4051,7 +4328,7 @@ public class MainActivity extends Activity {
                     });
                 }
                 else if(chosen.contains("মুছে")||chosen.contains("Delete")){
-                    new AlertDialog.Builder(this,R.style.DialogAnim)
+                    new AlertDialog.Builder(this,dialogStyle())
                         .setTitle(t("মুছে ফেলবেন?","Delete this?"))
                         .setMessage(t("এই Run-এর তথ্য আর ফিরে পাওয়া যাবে না।","This cannot be undone."))
                         .setPositiveButton(t("মুছে ফেলুন","Delete"),(d2,w2)->{
@@ -4086,14 +4363,25 @@ public class MainActivity extends Activity {
             canvas.drawText(new SimpleDateFormat("d MMM yyyy",Locale.ENGLISH).format(new Date(ss.ts)),110,660,paint);
             paint.setColor(Color.parseColor("#4ADE80")); paint.setTextSize(44);
             canvas.drawText("হাঁটো প্রতিদিন, সুস্থ থাকো",110,800,paint);
-            android.content.ContentValues values=new android.content.ContentValues();
-            values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,
-                    "run-"+ss.ts+".png");
-            values.put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/png");
-            android.net.Uri uri=getContentResolver().insert(
-                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
-            try(java.io.OutputStream out=getContentResolver().openOutputStream(uri)){
-                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+            android.net.Uri uri=null;
+            try{
+                android.content.ContentValues values=new android.content.ContentValues();
+                values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+                        "run-"+ss.ts+".png");
+                values.put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/png");
+                uri=getContentResolver().insert(
+                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+                if(uri!=null) try(java.io.OutputStream out=getContentResolver().openOutputStream(uri)){
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+                }
+            }catch(Exception ignored){ uri=null; }
+            if(uri==null){
+                // Older Android / MediaStore denied: cache file via FileProvider
+                java.io.File f=new java.io.File(getCacheDir(),"run-"+ss.ts+".png");
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(f)){
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+                }
+                uri=ShareProvider.uriFor(this,f);
             }
             Intent share=new Intent(Intent.ACTION_SEND);
             share.setType("image/png");
@@ -4119,13 +4407,16 @@ public class MainActivity extends Activity {
         gap(c,4);
         c.addView(tv(t("GPS Distance: ","GPS distance: ")
                 +Prefs.formatDistanceM(this,found.gpsDistanceM)
-                +t(" • Map-এর ছবি OpenStreetMap থেকে আসে, প্রথমবার internet লাগে।",
-                    " • Map tiles from OpenStreetMap, internet needed first time."),12,false,MUTED));
+                +t(" • Map: © OpenStreetMap contributors, প্রথমবার internet লাগে।",
+                    " • Map: © OpenStreetMap contributors, internet needed first time."),12,false,MUTED));
         gap(c,10);
         android.webkit.WebView web=new android.webkit.WebView(this);
         web.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(420)));
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_DEFAULT);
+        web.getSettings().setBuiltInZoomControls(true);
+        web.getSettings().setDisplayZoomControls(false);
+        web.getSettings().setSupportZoom(true);
         StringBuilder points=new StringBuilder();
         for(String point:found.route.split(";")){
             String[] pp=point.split(",");
@@ -4136,6 +4427,11 @@ public class MainActivity extends Activity {
             +".tile{position:absolute;width:256px;height:256px}svg{position:absolute;left:0;top:0}</style></head>"
             +"<body><div id='map'></div><script>"
             +"var pts=["+points+"];var z=16;"
+            +"function fitZ(){var la=pts.map(function(p){return p[0];}),lo=pts.map(function(p){return p[1];});"
+            +"var span=Math.max(Math.max.apply(null,la)-Math.min.apply(null,la),"
+            +"(Math.max.apply(null,lo)-Math.min.apply(null,lo))*0.8);"
+            +"for(var zz=18;zz>=3;zz--){if(span*Math.pow(2,zz)*2<360)return zz;}return 3;}"
+            +"z=fitZ();"
             +"function tx(lon){return (lon+180)/360*Math.pow(2,z);}"
             +"function ty(lat){var r=lat*Math.PI/180;return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*Math.pow(2,z);}"
             +"var cx=0,cy=0;pts.forEach(function(p){cx+=tx(p[1]);cy+=ty(p[0]);});cx/=pts.length;cy/=pts.length;"
@@ -4151,6 +4447,23 @@ public class MainActivity extends Activity {
             +"line.setAttribute('points',pts.map(function(p){return (ox+tx(p[1])*256)+','+(oy+ty(p[0])*256);}).join(' '));"
             +"line.setAttribute('fill','none');line.setAttribute('stroke','#22C55E');line.setAttribute('stroke-width','5');"
             +"svg.appendChild(line);map.appendChild(svg);"
+            +"var scale=1,px=0,py=0;function apply(){map.style.transform="
+            +"'translate('+px+'px,'+py+'px) scale('+scale+')';}"
+            +"var ctr=document.createElement('div');"
+            +"ctr.style.cssText='position:fixed;right:10px;bottom:26px;z-index:9';"
+            +"ctr.innerHTML='<button id=zi style=\"font-size:22px;padding:6px 14px\">+</button> '"
+            +"+'<button id=zo style=\"font-size:22px;padding:6px 14px\">−</button>';"
+            +"document.body.appendChild(ctr);"
+            +"document.getElementById('zi').onclick=function(){scale=Math.min(4,scale*1.4);apply();};"
+            +"document.getElementById('zo').onclick=function(){scale=Math.max(0.4,scale/1.4);apply();};"
+            +"var sx=0,sy=0,drag=false;"
+            +"document.addEventListener('touchstart',function(e){if(e.touches.length==1){drag=true;sx=e.touches[0].clientX-px;sy=e.touches[0].clientY-py;}});"
+            +"document.addEventListener('touchmove',function(e){if(drag&&e.touches.length==1){px=e.touches[0].clientX-sx;py=e.touches[0].clientY-sy;apply();}});"
+            +"document.addEventListener('touchend',function(){drag=false;});"
+            +"var attr=document.createElement('div');"
+            +"attr.textContent='© OpenStreetMap contributors';"
+            +"attr.style.cssText='position:fixed;left:6px;bottom:4px;font-size:11px;background:rgba(255,255,255,.75);padding:1px 5px;z-index:9';"
+            +"document.body.appendChild(attr);"
             +"</script></body></html>";
         web.loadDataWithBaseURL("https://tile.openstreetmap.org/",html,"text/html","UTF-8",null);
         c.addView(web);
@@ -4207,7 +4520,7 @@ public class MainActivity extends Activity {
         LinearLayout bottom=col();
         LinearLayout.LayoutParams bp=lpW(); bp.topMargin=dp(90);
         bottom.setLayoutParams(bp);
-        TextView ver=tv("Version "+UpdateChecker.CURRENT_VERSION,12,false,MUTED);
+        TextView ver=tv("Version "+UpdateChecker.currentVersion(this),12,false,MUTED);
         ver.setGravity(Gravity.CENTER);
         bottom.addView(ver);
         gap(bottom,4);
@@ -4235,14 +4548,12 @@ public class MainActivity extends Activity {
         afterSplash();
     }
     void afterSplash(){
-        if(!sp().getBoolean("setup_done",false)
-                &&sp().getLong("first_open_at",0)==0){
-            sp().edit().putLong("first_open_at",System.currentTimeMillis()).apply();
+        if(!sp().getBoolean("setup_done",false)){
+            // true first open: Setup once
+            if(sp().getLong("first_open_at",0)==0)
+                sp().edit().putLong("first_open_at",System.currentTimeMillis()).apply();
             screen="setup";
-        }else{
-            sp().edit().putBoolean("setup_done",true).apply();
-            if(screen.equals("setup")) screen="home";
-        }
+        }else if(screen.equals("setup")) screen="home";
         pendingAnim=true;
         render();
         handler.postDelayed(this::maybeShowUpdateSheet,450);
@@ -4257,13 +4568,13 @@ public class MainActivity extends Activity {
             inputDialog(t("নাম","Name"),Prefs.name(this),false,v->{
                 if(!v.isEmpty()) sp().edit().putString("name",v).apply(); render();
             }));
-        settingRow(c,"📏","Height","cm",String.valueOf((int)Prefs.heightCm(this)),()->
+        settingRow(c,"📏","Height","cm",sp().getBoolean("height_set",false)?String.valueOf((int)Prefs.heightCm(this)):t("বসানো হয়নি","Not set"),()->
             inputDialog("Height (cm)",sp().getBoolean("height_set",false)?String.valueOf((int)Prefs.heightCm(this)):"",true,v->{
                 try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).putBoolean("height_set",true).apply(); render(); }
                     else badInput(t("Height ঠিকমতো লিখুন (cm-এ, যেমন 168)","Enter height in cm, e.g. 168")); }
                 catch(Exception ex){ badInput(t("Height ঠিকমতো লিখুন (cm-এ, যেমন 168)","Enter height in cm, e.g. 168")); }
             }));
-        settingRow(c,"⚖️","Weight","kg",String.valueOf((int)Prefs.weightKg(this)),()->
+        settingRow(c,"⚖️","Weight","kg",sp().getBoolean("weight_set",false)?String.valueOf((int)Prefs.weightKg(this)):t("বসানো হয়নি","Not set"),()->
             inputDialog("Weight (kg)",sp().getBoolean("weight_set",false)?String.valueOf((int)Prefs.weightKg(this)):"",true,v->{
                 try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).putBoolean("weight_set",true).apply(); render(); }
                     else badInput(t("Weight ঠিকমতো লিখুন (kg-তে, যেমন 65)","Enter weight in kg, e.g. 65")); }
@@ -4314,7 +4625,7 @@ public class MainActivity extends Activity {
     void maybeShowUpdateSheet(){
         if(updateSheetShowing||!splashDone) return;
         String pending=sp().getString("pending_version","");
-        if(pending.isEmpty()||!UpdateChecker.isNewer(pending)) return;
+        if(pending.isEmpty()||!UpdateChecker.isNewer(this,pending)) return;
         if(sp().getBoolean("stay_current",false)) return;
         showUpdateSheet(pending);
     }
@@ -4338,7 +4649,7 @@ public class MainActivity extends Activity {
     }
     void showUpdateSheet(String version){
         updateSheetShowing=true;
-        android.app.Dialog dialog=new android.app.Dialog(this,R.style.DialogAnim);
+        android.app.Dialog dialog=new android.app.Dialog(this,dialogStyle());
         LinearLayout sheet=col();
         sheet.setBackground(roundBg(CARD,BORDER,24));
         pad(sheet,20,18,20,18);
@@ -4356,7 +4667,7 @@ public class MainActivity extends Activity {
             LinearLayout line=row();
             LinearLayout.LayoutParams p=lpW(); p.bottomMargin=dp(8);
             line.setLayoutParams(p);
-            line.addView(tv((i+1)+".",14,true,ACCENT2),new LinearLayout.LayoutParams(dp(30),-2));
+            line.addView(tv(bnNum(String.valueOf(i+1))+".",14,true,ACCENT2),new LinearLayout.LayoutParams(dp(30),-2));
             line.addView(tv(items.get(i),14,false,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
             sheet.addView(line);
         }
@@ -4374,14 +4685,41 @@ public class MainActivity extends Activity {
         sheet.addView(progressBox);
         gap(sheet,14);
         LinearLayout btnRow=row();
-        Button later=btn(t("পরে","Later"),false);
+        Button later=btn("Later",false);
         later.setOnClickListener(v->dialog.dismiss());
         btnRow.addView(later,new LinearLayout.LayoutParams(0,-2,1f));
         gapH(btnRow,10);
         Button update=btn(t("⬇️ Update করুন","⬇️ Update"),true);
         btnRow.addView(update,new LinearLayout.LayoutParams(0,-2,1f));
         sheet.addView(btnRow,lpW());
+        Button cancelDl=btn(t("Download বাতিল করুন","Cancel download"),false);
+        cancelDl.setVisibility(View.GONE);
+        gap(sheet,8);
+        sheet.addView(cancelDl,lpW());
+        cancelDl.setOnClickListener(v->{
+            downloadCancelled=true;
+            try{ if(downloadCon!=null) downloadCon.disconnect(); }catch(Exception ignored){}
+            cancelDl.setVisibility(View.GONE);
+            update.setEnabled(true); later.setEnabled(true);
+            dialog.setCancelable(true);
+            progressLabel.setText(t("Download বাতিল করা হয়েছে।","Download cancelled."));
+        });
         update.setOnClickListener(v->{
+            if(!UpdateChecker.canRequestPackageInstalls(this)){
+                new AlertDialog.Builder(this,dialogStyle())
+                    .setTitle(t("Install-এর অনুমতি লাগবে","Install permission needed"))
+                    .setMessage(t("Update install করতে ফোনের Settings-এ এই অ্যাপকে \"Unknown apps install\" অনুমতি দিতে হবে। Settings খুলে অনুমতি দিয়ে ফিরে এসে আবার Update চাপুন।",
+                            "To install the update, allow this app to install unknown apps in Settings, then tap Update again."))
+                    .setPositiveButton(t("Settings খুলুন","Open Settings"),(d,w)->{
+                        try{ startActivity(UpdateChecker.installPermissionIntent(this)); }
+                        catch(Exception e){
+                            try{ startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)); }
+                            catch(Exception ignored){}
+                        }
+                    })
+                    .setNegativeButton(t("বাতিল","Cancel"),null).show();
+                return;
+            }
             String apkUrl=sp().getString("pending_apk_url","");
             if(apkUrl.isEmpty()){
                 Toast.makeText(this,t("এই Release-এ APK ফাইল পাওয়া যায়নি।",
@@ -4389,8 +4727,11 @@ public class MainActivity extends Activity {
                 return;
             }
             update.setEnabled(false); later.setEnabled(false);
+            downloadCancelled=false;
+            cancelDl.setVisibility(View.VISIBLE);
+            dialog.setCancelable(false); // Back won't strand a running download
             progressBox.setVisibility(View.VISIBLE);
-            downloadAndInstall(apkUrl,bar,progressLabel,dialog,update,later);
+            downloadAndInstall(apkUrl,bar,progressLabel,dialog,update,later,cancelDl);
         });
         dialog.setContentView(sheet);
         dialog.setOnDismissListener(d->updateSheetShowing=false);
@@ -4406,14 +4747,15 @@ public class MainActivity extends Activity {
     }
     void downloadAndInstall(String apkUrl,android.widget.ProgressBar bar,
                             TextView label,android.app.Dialog dialog,
-                            Button update,Button later){
+                            Button update,Button later,Button cancelDl){
         new Thread(()->{
             try{
                 java.io.File out=new java.io.File(getCacheDir(),"update.apk");
                 java.net.HttpURLConnection con=(java.net.HttpURLConnection)
                         new java.net.URL(apkUrl).openConnection();
+                downloadCon=con;
                 con.setConnectTimeout(15000); con.setReadTimeout(30000);
-                con.setRequestProperty("User-Agent","MyStepCounter/"+UpdateChecker.CURRENT_VERSION);
+                con.setRequestProperty("User-Agent","MyStepCounter/"+UpdateChecker.currentVersion(this));
                 con.setInstanceFollowRedirects(true);
                 if(con.getResponseCode()!=200) throw new Exception("HTTP "+con.getResponseCode());
                 long total=con.getContentLengthLong();
@@ -4422,6 +4764,7 @@ public class MainActivity extends Activity {
                     java.io.FileOutputStream fos=new java.io.FileOutputStream(out)){
                     byte[] buf=new byte[16384]; int n;
                     while((n=in.read(buf))>0){
+                        if(downloadCancelled) throw new Exception("cancelled");
                         fos.write(buf,0,n); done+=n;
                         final long d=done;
                         handler.post(()->{
@@ -4442,20 +4785,28 @@ public class MainActivity extends Activity {
                     if(error!=null){
                         label.setText("❌ "+error);
                         update.setEnabled(true); later.setEnabled(true);
+                        cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
                         Toast.makeText(this,error,Toast.LENGTH_LONG).show();
                         return;
                     }
                     label.setText(t("✅ যাচাই ঠিক আছে। Install হচ্ছে…",
                             "✅ Verified. Installing…"));
+                    cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
+                    later.setEnabled(true);
                     installApk(out);
                 });
             }catch(Exception e){
                 handler.post(()->{
-                    label.setText(t("❌ Download হয়নি। Internet দেখে আবার চেষ্টা করুন।",
-                            "❌ Download failed. Check internet and retry."));
+                    if(downloadCancelled){
+                        label.setText(t("Download বাতিল করা হয়েছে।","Download cancelled."));
+                    }else{
+                        label.setText(t("❌ Download হয়নি। Internet দেখে আবার চেষ্টা করুন।",
+                                "❌ Download failed. Check internet and retry."));
+                    }
                     update.setEnabled(true); later.setEnabled(true);
+                    cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
                 });
-            }
+            }finally{ downloadCon=null; }
         }).start();
     }
     /** Returns Bangla error reason, or null if the APK is safe to install. */
