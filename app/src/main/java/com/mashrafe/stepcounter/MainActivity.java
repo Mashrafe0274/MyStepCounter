@@ -1081,12 +1081,145 @@ public class MainActivity extends Activity {
     }
 
     // ---------- SEARCH ----------
+    // ---------- SEARCH (full in-app) ----------
+    static class SearchItem{
+        String group,icon,title,sub,keywords,dest,param;
+        SearchItem(String g,String i,String ti,String su,String kw,String d,String pa){
+            group=g;icon=i;title=ti;sub=su;keywords=kw;dest=d;param=pa;
+        }
+    }
+    String normSearch(String s){
+        if(s==null) return "";
+        String digits="০১২৩৪৫৬৭৮৯";
+        StringBuilder sb=new StringBuilder();
+        for(char c:s.toLowerCase(Locale.US).toCharArray()){
+            int idx=digits.indexOf(c);
+            sb.append(idx>=0?(char)('0'+idx):c);
+        }
+        return sb.toString().replace(",","").trim();
+    }
+    List<SearchItem> searchIndex(){
+        List<SearchItem> out=new ArrayList<>();
+        Db db=Db.get(this); int goal=Prefs.goal(this);
+        Db.Day today=db.day(Db.today());
+        // screens & settings & metrics (Bangla + English + synonyms)
+        String[][] entries={
+            {"screen","🏠","Home",t("আজকের Steps ও Goal","Today's steps and goal"),
+             "home আজকের steps goal হোম মূল today","home",""},
+            {"screen","📅","History",t("আগের দিনের হিসাব","Past days"),
+             "history ইতিহাস আগের দিন past days graph গ্রাফ","history",""},
+            {"screen","🏆","Records",t("সেরা দিন, Streak, Badge","Best day, streak, badges"),
+             "records রেকর্ড সেরা best streak badge ব্যাজ","records",""},
+            {"screen","👤","Profile",t("নাম, Height, Weight, Goal","Name, height, weight, goal"),
+             "profile প্রোফাইল নাম name height উচ্চতা weight ওজন goal লক্ষ্য","profile",""},
+            {"screen","⚙️","Settings",t("সব অপশন","All options"),
+             "settings সেটিংস অপশন options","settings",""},
+            {"screen","👨‍💻","Developer Info",t("অ্যাপটি কে বানিয়েছে","Who made this app"),
+             "developer ডেভেলপার mashrafe মাশরাফে বানিয়েছে about","developer",""},
+            {"screen","🔒","Privacy Policy",t("আপনার তথ্য কোথায় থাকে","Where your data stays"),
+             "privacy প্রাইভেসি তথ্য data permission অনুমতি","privacy",""},
+            {"screen","ℹ️","About",t("অ্যাপ সম্পর্কে","About the app"),
+             "about সম্পর্কে version সংস্করণ","about",""},
+            {"screen","🔔",t("নোটিফিকেশন","Notifications"),t("Goal, Badge, Update-এর খবর","Goal, badge and update alerts"),
+             "notification নোটিফিকেশন খবর alert","notifs",""},
+            {"screen","📊",t("ঘণ্টা অনুযায়ী Steps","Hourly Steps"),t("আজ কোন ঘণ্টায় কত Steps","Steps by hour today"),
+             "hourly ঘণ্টা hour আজকের","hourly",Db.today()},
+            {"settings","🌐","Language",t("ভাষা বেছে নিন","Choose language"),
+             "language ভাষা বাংলা bangla english ইংরেজি","settings",""},
+            {"settings","🎨","Appearance",t("Dark / Mid / Light / System","Dark / Mid / Light / System"),
+             "appearance theme থিম dark light mid রং color mode","settings",""},
+            {"settings","✨","Design",t("Background, Accent, Icon, Font","Background, accent, icon, font"),
+             "design ডিজাইন background accent icon font text size লেখা","settings-design",""},
+            {"settings","🔄","App Update",t("নতুন version চেক করুন","Check for a new version"),
+             "update আপডেট version নতুন github","settings",""},
+            {"settings","💾","Backup",t("Backup বের করুন / ফিরিয়ে আনুন","Export / import backup"),
+             "backup ব্যাকআপ export import ফাইল save","settings",""},
+            {"settings","📡","Sensor",t("কোন sensor দিয়ে গোনা হচ্ছে","Which sensor counts steps"),
+             "sensor সেন্সর offline অফলাইন accuracy সঠিক","sensor",""},
+            {"settings","🎯","Daily Goal",fmtInt(goal)+" Steps",
+             "goal লক্ষ্য daily target টার্গেট","profile",""},
+            {"settings","⏸️",t("Step গোনা বন্ধ/চালু","Pause / Resume counting"),"",
+             "pause resume বন্ধ চালু counting গোনা","quick",""},
+            {"settings","🔔","Live Notification",t("Notification bar-এ Steps","Steps in notification bar"),
+             "live notification নোটিফিকেশন bar","settings",""},
+            {"metric","📍","Distance",String.format(Locale.US,"%.1f km",Prefs.distanceKm(this,today.steps)),
+             "distance দূরত্ব km কিলোমিটার","metric","distance"},
+            {"metric","🔥","Calories",String.format(Locale.US,"%.0f kcal",Prefs.calories(this,today.steps)),
+             "calories ক্যালোরি kcal burn","metric","calories"},
+            {"metric","⏱️","Active Time",today.activeMin+" min",
+             "active time সক্রিয় সময় মিনিট minute","metric","active"},
+            {"metric","⚡","Speed","","speed গতি km/h pace","metric","speed"},
+            {"metric","🚶","Walking",fmtInt(today.walk)+" Steps",
+             "walking হাঁটা walk","metric","walking"},
+            {"metric","🏃","Running",fmtInt(today.run)+" Steps",
+             "running দৌড় run","metric","running"},
+            {"metric","🔥","Streak",db.streak(goal)+t(" দিন"," days"),
+             "streak টানা দিন ধারাবাহিক","records",""},
+        };
+        for(String[] e:entries) out.add(new SearchItem(e[0],e[1],e[2],e[3],e[4]+" "+e[2],e[5],e[6]));
+        // badges
+        for(Badge b:badges())
+            out.add(new SearchItem("badge",b.icon,bn()?b.titleBn:b.titleEn,
+                    b.earned()?t("✅ অর্জন হয়েছে","✅ Earned"):fmtInt(Math.min(b.current,b.target))+" / "+fmtInt(b.target),
+                    "badge ব্যাজ "+b.titleBn+" "+b.titleEn,"badge",b.id));
+        // history days
+        for(Db.Day d:db.allDaysDesc()){
+            String kw="day দিন history steps "+d.date+" "+d.steps+" "+dateLabel(d.date);
+            if(d.date.equals(Db.today())) kw+=" আজকের today আজ";
+            out.add(new SearchItem("day","📅",dateLabel(d.date),
+                    fmtInt(d.steps)+" Steps • "+String.format(Locale.US,"%.1f km",Prefs.distanceKm(this,d.steps)),
+                    kw,"day",d.date));
+        }
+        // daily quotes
+        for(int i=0;i<Quotes.QUOTES.length;i++){
+            String[] q=Quotes.QUOTES[i];
+            out.add(new SearchItem("quote","💬",bn()?q[0]:q[1],t("Daily Quote — চাপ দিলে দেখুন","Daily Quote — tap to view"),
+                    "quote উক্তি অনুপ্রেরণা motivational "+q[0]+" "+q[1],"quote",String.valueOf(i)));
+        }
+        return out;
+    }
+    List<String> recentSearches(){
+        List<String> out=new ArrayList<>();
+        try{
+            JSONArray a=new JSONArray(sp().getString("recent_searches","[]"));
+            for(int i=0;i<a.length();i++) out.add(a.getString(i));
+        }catch(Exception ignored){}
+        return out;
+    }
+    void saveRecentSearch(String q){
+        if(q==null||q.trim().isEmpty()) return;
+        List<String> list=recentSearches();
+        list.remove(q.trim());
+        list.add(0,q.trim());
+        while(list.size()>8) list.remove(list.size()-1);
+        JSONArray a=new JSONArray();
+        for(String s:list) a.put(s);
+        sp().edit().putString("recent_searches",a.toString()).apply();
+    }
+    View searchChips(String[] chips){
+        LinearLayout wrap=col();
+        LinearLayout line=row();
+        int count=0;
+        for(String chip:chips){
+            TextView c=pill(chip);
+            LinearLayout.LayoutParams p=lp(-2,-2); p.rightMargin=dp(7); p.bottomMargin=dp(7);
+            c.setLayoutParams(p);
+            c.setOnClickListener(v->{ searchQuery=chip; saveRecentSearch(chip); render(); });
+            line.addView(c);
+            if(++count%3==0){ wrap.addView(line); line=row(); }
+        }
+        if(line.getChildCount()>0) wrap.addView(line);
+        return wrap;
+    }
     void screenSearch(LinearLayout root){
         LinearLayout c=card(root);
-        c.addView(tv(t("তারিখ বা Steps দিয়ে খুঁজুন","Search by date or steps"),14,true,TEXT));
+        c.addView(tv(t("অ্যাপের সবকিছু খুঁজুন","Search everything in the app"),14,true,TEXT));
+        gap(c,4);
+        c.addView(tv(t("তারিখ, Steps, Settings, Badge, Quote — বাংলা বা English-এ লিখলেই হবে।",
+                "Dates, steps, settings, badges, quotes — Bangla or English."),11.5f,false,MUTED));
         gap(c,8);
         EditText et=new EditText(this);
-        et.setHint(t("যেমন: 2026-12-30 বা 8000","e.g. 2026-12-30 or 8000"));
+        et.setHint(t("যেমন: ওজন, update, 2026-12-30, 8000","e.g. weight, আপডেট, 2026-12-30, 8000"));
         et.setText(searchQuery);
         et.setTextColor(TEXT); et.setHintTextColor(MUTED);
         et.setBackground(roundBg(BG,BORDER,12));
@@ -1094,35 +1227,125 @@ public class MainActivity extends Activity {
         c.addView(et,lpW());
         gap(c,9);
         Button b=btn(t("🔍 খুঁজুন","🔍 Search"),true);
-        b.setOnClickListener(v->{ searchQuery=et.getText().toString().trim(); render(); });
+        b.setOnClickListener(v->{
+            searchQuery=et.getText().toString().trim();
+            saveRecentSearch(searchQuery);
+            render();
+        });
         c.addView(b,lpW());
-        List<Db.Day> all=Db.get(this).allDaysDesc();
-        List<Db.Day> results=new ArrayList<>();
-        for(Db.Day d:all){
-            if(searchQuery.isEmpty()){ results.add(d); continue; }
-            if(d.date.contains(searchQuery)) results.add(d);
-            else{
-                try{ int q=Integer.parseInt(searchQuery.replace(",",""));
-                    if(d.steps>=q) results.add(d);
-                }catch(Exception ignored){}
+
+        String[] popular={t("আজকের Steps","Today's Steps"),"History","Records","Language","Update","Backup"};
+        String q=normSearch(searchQuery);
+        if(q.isEmpty()){
+            List<String> recent=recentSearches();
+            if(!recent.isEmpty()){
+                LinearLayout rc=card(root);
+                LinearLayout head=row();
+                head.addView(tv(t("🕐 সাম্প্রতিক খোঁজ","🕐 Recent searches"),13.5f,true,TEXT),
+                        new LinearLayout.LayoutParams(0,-2,1f));
+                TextView clear=tv(t("মুছে ফেলুন","Clear"),12,true,ACCENT2);
+                clear.setOnClickListener(v->{
+                    sp().edit().putString("recent_searches","[]").apply(); render();
+                });
+                head.addView(clear);
+                rc.addView(head);
+                gap(rc,8);
+                rc.addView(searchChips(recent.toArray(new String[0])));
             }
+            LinearLayout pc=card(root);
+            pc.addView(tv(t("⭐ জনপ্রিয় খোঁজ","⭐ Popular searches"),13.5f,true,TEXT));
+            gap(pc,8);
+            pc.addView(searchChips(popular));
+            return;
+        }
+
+        // match: every word must appear in title/sub/keywords (normalized)
+        String[] words=q.split("\\s+");
+        List<SearchItem> results=new ArrayList<>();
+        for(SearchItem item:searchIndex()){
+            String hay=normSearch(item.title+" "+item.sub+" "+item.keywords);
+            boolean ok=true;
+            for(String w:words) if(!hay.contains(w)){ ok=false; break; }
+            if(ok) results.add(item);
+        }
+        if(results.isEmpty()){
+            LinearLayout ec=card(root);
+            ec.setGravity(Gravity.CENTER_HORIZONTAL);
+            gap(ec,8);
+            TextView big=tv("🔍",34,false,TEXT); big.setGravity(Gravity.CENTER);
+            ec.addView(big);
+            gap(ec,6);
+            TextView msg=tv(t("কিছু পাওয়া যায়নি","Nothing found"),17,true,TEXT);
+            msg.setGravity(Gravity.CENTER);
+            ec.addView(msg);
+            gap(ec,4);
+            TextView sub=tv(t("\""+searchQuery+"\" দিয়ে অ্যাপে কিছু মেলেনি। বানান ঠিক করে আবার চেষ্টা করুন, অথবা নিচেরগুলো থেকে বেছে নিন।",
+                    "Nothing in the app matches \""+searchQuery+"\". Check the spelling or pick one below."),12.5f,false,MUTED);
+            sub.setGravity(Gravity.CENTER);
+            ec.addView(sub);
+            gap(ec,12);
+            ec.addView(searchChips(popular));
+            gap(ec,4);
+            return;
         }
         root.addView(tv(t("ফলাফল: ","Results: ")+bnNum(String.valueOf(results.size())),13,true,MUTED));
         gap(root,8);
-        if(results.isEmpty())
-            root.addView(tv(t("কিছু পাওয়া যায়নি। অন্য তারিখ দিয়ে চেষ্টা করুন।","Nothing found. Try another date."),13,false,MUTED));
-        int shown=0;
-        for(Db.Day d:results){
-            if(++shown>60) break;
-            LinearLayout r=card(root);
-            LinearLayout line=row();
-            LinearLayout left=col();
-            left.addView(tv(dateLabel(d.date),13.5f,true,TEXT));
-            left.addView(tv(String.format(Locale.US,"%.1f km",Prefs.distanceKm(this,d.steps))+" • "+d.activeMin+" min",11.5f,false,MUTED));
-            line.addView(left,new LinearLayout.LayoutParams(0,-2,1f));
-            line.addView(tv(fmtInt(d.steps)+" Steps",15,true,TEXT));
-            r.addView(line);
-            r.setOnClickListener(v->go("day",d.date));
+        String[][] groups={
+            {"screen",t("📱 স্ক্রিন","📱 Screens")},
+            {"settings",t("⚙️ Settings","⚙️ Settings")},
+            {"metric",t("📊 হিসাব","📊 Metrics")},
+            {"badge","🏆 Badges"},
+            {"day",t("📅 দিনের হিসাব","📅 Days")},
+            {"quote","💬 Daily Quotes"},
+        };
+        for(String[] g:groups){
+            List<SearchItem> inGroup=new ArrayList<>();
+            for(SearchItem item:results) if(item.group.equals(g[0])) inGroup.add(item);
+            if(inGroup.isEmpty()) continue;
+            root.addView(tv(g[1],13.5f,true,ACCENT2));
+            gap(root,6);
+            int shown=0;
+            for(SearchItem item:inGroup){
+                if(++shown>25) break;
+                LinearLayout r=card(root);
+                LinearLayout line=row();
+                TextView ic=tv(item.icon,18,false,TEXT);
+                ic.setGravity(Gravity.CENTER);
+                ic.setLayoutParams(lp(dp(42),dp(42)));
+                ic.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),BORDER,999));
+                line.addView(ic);
+                gapH(line,11);
+                LinearLayout mid=col();
+                mid.addView(tv(item.title,13.5f,true,TEXT));
+                if(item.sub!=null&&!item.sub.isEmpty()) mid.addView(tv(item.sub,11.5f,false,MUTED));
+                line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
+                line.addView(tv("›",19,false,MUTED));
+                r.addView(line);
+                final SearchItem fi=item;
+                r.setOnClickListener(v->{
+                    saveRecentSearch(searchQuery);
+                    if(fi.dest.equals("quote")){
+                        String[] qq=Quotes.QUOTES[Integer.parseInt(fi.param)];
+                        String text=bn()?qq[0]:qq[1];
+                        new AlertDialog.Builder(this).setTitle("💬 Daily Quote")
+                            .setMessage(text)
+                            .setPositiveButton(t("Copy করুন","Copy"),(d,w)->{
+                                android.content.ClipboardManager cm=(android.content.ClipboardManager)
+                                        getSystemService(CLIPBOARD_SERVICE);
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Daily Quote",text));
+                                Toast.makeText(this,t("✅ Quote Copy হয়েছে।","✅ Quote copied."),Toast.LENGTH_SHORT).show();
+                            })
+                            .setNegativeButton(t("বন্ধ করুন","Close"),null).show();
+                    }else if(fi.dest.equals("settings-design")){
+                        expandDesign=true; go("settings");
+                    }else if(fi.dest.equals("home")||fi.dest.equals("history")||fi.dest.equals("records")
+                            ||fi.dest.equals("profile")||fi.dest.equals("settings")){
+                        goRoot(fi.dest);
+                    }else{
+                        go(fi.dest,fi.param);
+                    }
+                });
+            }
         }
     }
 
