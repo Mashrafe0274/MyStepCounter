@@ -48,19 +48,18 @@ public class StepService extends Service implements SensorEventListener {
     private long prevStepEventMs=0;       // wall time of previous step event
 
     // ---------- enable / permission gate ----------
-    /** Counting runs ONLY when the user explicitly enabled it AND the
+    /** Counting is AUTOMATIC (no enable button): it runs whenever the
      *  ACTIVITY_RECOGNITION permission (API 29+) is granted. */
     public static boolean isEnabled(Context c){ return Prefs.isCountingEnabled(c); }
     public static boolean hasPermission(Context c){ return Prefs.hasActivityPermission(c); }
     public static boolean canCount(Context c){ return isEnabled(c) && hasPermission(c); }
     public static boolean isRunning(){ return running; }
 
-    /** Turn counting on/off. MainActivity.enableCounting() must call
-     *  setEnabled(this,true) once permission is granted (and after the
-     *  permission result), and any "turn counting off" UI must call
-     *  setEnabled(this,false) instead of only flipping "paused".
-     *  Enabling after being off re-baselines the hardware counter so steps
-     *  taken while counting was off are NOT suddenly added. */
+    /** Mark counting enabled and start it. Called automatically by
+     *  MainActivity whenever permission is present/granted — the user
+     *  never clicks a button to start walking/counting. Re-enabling
+     *  after being off re-baselines the hardware counter so steps taken
+     *  while counting was off are NOT suddenly added. */
     public static void setEnabled(Context c,boolean on){
         boolean was=Prefs.isCountingEnabled(c);
         Prefs.setCountingEnabled(c,on);
@@ -73,9 +72,9 @@ public class StepService extends Service implements SensorEventListener {
         }
     }
 
-    /** Start the service only if enabled + permitted. Returns whether a
-     *  start was issued. Safe to call from onCreate/onResume/boot: it is a
-     *  no-op (no counting, no live notification) while counting is off. */
+    /** Start the service if permitted (counting is automatic). Returns
+     *  whether a start was issued. Safe from onCreate/onResume/boot:
+     *  without permission it is a no-op (no counting, no notification). */
     public static boolean startIfEnabled(Context c){
         if(!Prefs.isCountingEnabled(c)) return false;
         if(!Prefs.hasActivityPermission(c)){

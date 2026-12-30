@@ -88,8 +88,12 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
-        // No permission dialogs at first open. Each permission is asked
-        // contextually, with a Bangla explanation, when its feature is enabled.
+        // Walking/step counting is AUTOMATIC (user rule 2026-12-30): no
+        // button to click. If the Physical Activity permission is already
+        // granted, counting starts by itself; if not, a friendly Bangla
+        // explanation + the system request appear automatically once,
+        // after the splash (see maybeAutoAskActivityPermission). Other
+        // permissions stay contextual to their feature.
         // Existing users (pre-1.4) must not be forced into Setup again;
         // true first open shows Setup once (see afterSplash).
         boolean existingUser=sp().getLong("first_open_at",0)>0
@@ -97,7 +101,7 @@ public class MainActivity extends Activity {
                 ||Db.get(this).totalSteps()>0
                 ||sp().getBoolean("height_set",false);
         if(existingUser) sp().edit().putBoolean("setup_done",true).apply();
-        try{ StepService.start(this); }catch(Exception ignored){}
+        autoStartCounting();
         Reminders.scheduleAll(this);
         maybeAutoUpdateCheck();
         checkAutoBackup();
@@ -106,7 +110,9 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume(); resumed=true;
-        try{ StepService.start(this); }catch(Exception ignored){}
+        // Permission granted later (e.g. from system Settings) -> counting
+        // starts by itself, no button needed.
+        autoStartCounting();
         checkInstallResult();
         checkBadges();
         scheduleRefresh();
@@ -177,6 +183,37 @@ public class MainActivity extends Activity {
             .setNegativeButton(t("এখন না","Not now"),null)
             .show();
     }
+    /** Automatic counting: permission present -> service starts by itself. */
+    void autoStartCounting(){
+        if(activityPermOk()){
+            StepService.setEnabled(this,true);
+        }else{
+            try{ StepService.start(this); }catch(Exception ignored){}
+        }
+    }
+    /** Once only, automatically on app open (after splash / after Setup):
+     *  friendly Bangla explanation, then the system permission request.
+     *  No "enable counting" button anywhere. If denied/dismissed we never
+     *  nag on later opens — Home shows a gentle note and the Permissions
+     *  screen can retry. */
+    void maybeAutoAskActivityPermission(){
+        if(activityPermOk()){ autoStartCounting(); return; }
+        if(sp().getBoolean("activity_perm_asked",false)) return;
+        sp().edit().putBoolean("activity_perm_asked",true).apply();
+        new AlertDialog.Builder(this,dialogStyle())
+            .setTitle(t("👣 হাঁটার Step নিজে নিজেই গোনা হবে","👣 Walking steps count automatically"))
+            .setMessage(t("কোনো বাটন চাপতে হবে না — হাঁটলেই Step গোনা হবে। শুধু ফোনের Physical Activity permission-টা লাগবে। এটা শুধু Step গোনার জন্য, আপনার তথ্য ফোনেই থাকবে, কোথাও পাঠানো হবে না। পরের ধাপে ফোন জিজ্ঞেস করলে Allow চাপুন।",
+              "No button to press — steps count as you walk. Only the Physical Activity permission is needed, only for counting; your data stays on this phone. Tap Allow on the next screen."))
+            .setPositiveButton(t("ঠিক আছে","OK"),
+                    (d,w)->requestPermissions(
+                        new String[]{Manifest.permission.ACTIVITY_RECOGNITION},7))
+            .setNegativeButton(t("এখন না","Not now"),(d,w)->
+                    Toast.makeText(this,t("ঠিক আছে। পরে দিতে চাইলে Menu → Permissions থেকে দিতে পারবেন।",
+                        "No problem. You can allow it later from Menu → Permissions."),
+                        Toast.LENGTH_LONG).show())
+            .show();
+    }
+    /** Permissions-screen retry only (explicit user visit there). */
     void enableCounting(){
         if(activityPermOk()){
             StepService.setEnabled(this,true);
@@ -185,7 +222,8 @@ public class MainActivity extends Activity {
             render();
             return;
         }
-        explainThenRequest(t("👣 Step গোনা চালু করুন","👣 Enable step counting"),
+        sp().edit().putBoolean("activity_perm_asked",true).apply();
+        explainThenRequest(t("👣 Step গোনার permission","👣 Step counting permission"),
             t("আপনার হাঁটা-দৌড়ের Step গুনতে ফোনের Physical Activity permission লাগবে। এটা শুধু Step গোনার জন্য — আপনার তথ্য ফোনেই থাকবে, কোথাও পাঠানো হবে না। পরের ধাপে ফোন জিজ্ঞেস করলে Allow চাপুন।",
               "Counting your steps needs the Physical Activity permission. It is only for counting — your data stays on this phone. Tap Allow on the next screen."),
             new String[]{Manifest.permission.ACTIVITY_RECOGNITION},7);
@@ -221,8 +259,8 @@ public class MainActivity extends Activity {
             Toast.makeText(this,t("✅ Location চালু হয়েছে।","✅ Location enabled."),Toast.LENGTH_SHORT).show();
             fetchWeather(true);
         }else if(rc==7){
-            Toast.makeText(this,t("ঠিক আছে। পরে Home থেকে \"Step গোনা চালু করুন\" চেপে আবার চেষ্টা করতে পারবেন।",
-                    "No problem. You can enable counting later from Home."),Toast.LENGTH_LONG).show();
+            Toast.makeText(this,t("ঠিক আছে। পরে দিতে চাইলে Menu → Permissions থেকে দিতে পারবেন।",
+                    "No problem. You can allow it later from Menu → Permissions."),Toast.LENGTH_LONG).show();
         }
         render();
     }
@@ -836,15 +874,13 @@ public class MainActivity extends Activity {
         root.addView(tv(t("আজকের Step, Goal আর সব হিসাব এক জায়গায়","Today's steps, goal and stats in one place"),13.5f,false,MUTED));
         gap(root,12);
         if(!StepService.canCount(this)){
-            LinearLayout enableCard=card(root);
-            enableCard.addView(tv(t("👣 Step গোনা এখনো চালু হয়নি","👣 Step counting is not on yet"),16,true,TEXT));
-            gap(enableCard,5);
-            enableCard.addView(tv(t("চালু করলেই আপনার হাঁটা-দৌড়ের Step গোনা শুরু হবে। তথ্য শুধু এই ফোনেই থাকবে।",
-                    "Turn it on to start counting your steps. Data stays only on this phone."),12.5f,false,MUTED));
-            gap(enableCard,10);
-            Button enableBtn=btn(t("👣 Step গোনা চালু করুন","👣 Enable step counting"),true);
-            enableBtn.setOnClickListener(v->enableCounting());
-            enableCard.addView(enableBtn,lpW());
+            // Status note only — walking needs no button. Counting starts
+            // by itself once the permission is granted.
+            LinearLayout noteCard=card(root);
+            noteCard.addView(tv(t("👣 Step গোনা permission-এর অপেক্ষায়","👣 Step counting is waiting for permission"),16,true,TEXT));
+            gap(noteCard,5);
+            noteCard.addView(tv(t("Physical Activity permission দিলেই হাঁটার Step নিজে নিজেই গোনা শুরু হবে — কোনো বাটন চাপতে হবে না। পরে দিতে চাইলে Menu → Permissions থেকে দিন। তথ্য শুধু এই ফোনেই থাকবে।",
+                    "Once the Physical Activity permission is allowed, walking steps count automatically — no button to press. Allow it later from Menu → Permissions. Data stays only on this phone."),12.5f,false,MUTED));
         }
 
         LinearLayout c=card(root);
@@ -4823,6 +4859,8 @@ public class MainActivity extends Activity {
         }else if(screen.equals("setup")) screen="home";
         pendingAnim=true;
         render();
+        if(sp().getBoolean("setup_done",false))
+            handler.postDelayed(this::maybeAutoAskActivityPermission,600);
         handler.postDelayed(this::maybeShowUpdateSheet,450);
     }
     // ---------- EDIT DETAILS (one page, one Save) ----------
@@ -5120,14 +5158,14 @@ public class MainActivity extends Activity {
         allBtn.setOnClickListener(v->go("editdetails"));
         c.addView(allBtn,lpW());
         gap(c,10);
-        Button permBtn=btn(t("👣 Step গোনা চালু করুন (ইচ্ছে হলে)","👣 Enable step counting (optional)"),false);
-        permBtn.setOnClickListener(v->enableCounting());
-        c.addView(permBtn,lpW());
+        c.addView(tv(t("👣 হাঁটার Step নিজে নিজেই গোনা হবে — কোনো বাটন চাপতে হবে না। শুধু একবার ফোনের permission লাগতে পারে।",
+                "👣 Walking steps count automatically — no button to press. Only a one-time phone permission may be needed."),12.5f,false,MUTED));
         gap(c,10);
         Button done=btn(t("✅ শুরু করুন","✅ Get Started"),true);
         done.setOnClickListener(v->{
             sp().edit().putBoolean("setup_done",true).apply();
             go("home");
+            handler.postDelayed(this::maybeAutoAskActivityPermission,600);
         });
         c.addView(done,lpW());
         gap(c,8);
@@ -5135,6 +5173,7 @@ public class MainActivity extends Activity {
         skip.setOnClickListener(v->{
             sp().edit().putBoolean("setup_done",true).apply();
             go("home");
+            handler.postDelayed(this::maybeAutoAskActivityPermission,600);
         });
         c.addView(skip,lpW());
     }

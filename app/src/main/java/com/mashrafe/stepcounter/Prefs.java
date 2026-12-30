@@ -42,26 +42,23 @@ public class Prefs {
         try{ Db.get(c).recordGoal(Db.today(),goal); }catch(Exception ignored){}
     }
 
-    // ---------- counting on/off (explicit user opt-in) ----------
+    // ---------- counting: AUTOMATIC, no enable button ----------
+    // User rule 2026-12-30: walking/step counting must start by itself —
+    // no button to click. The only gate is the Physical Activity
+    // permission; once granted (whenever that happens) counting runs on
+    // its own, including after reboot. Pause counting is separate.
     public static boolean hasActivityPermission(Context c){
         return Build.VERSION.SDK_INT<29
             || c.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION)
                 ==PackageManager.PERMISSION_GRANTED;
     }
-    /** True only if the user explicitly enabled counting.
-     *  Legacy installs (from before this flag existed) are migrated once:
-     *  permission granted + evidence the service already counted for them
-     *  (last_raw / sensor_hardware / goal_done_date) means they had counting
-     *  on, so we persist counting_enabled=true for them. A fresh install has
-     *  none of that evidence and stays OFF until setCountingEnabled(true). */
+    /** Counting is enabled by default (automatic). The stored flag only
+     *  matters if something explicitly turned it off; MainActivity turns
+     *  it back on automatically whenever permission is present. */
     public static boolean isCountingEnabled(Context c){
         SharedPreferences s=sp(c);
-        if(s.contains("counting_enabled")) return s.getBoolean("counting_enabled",false);
-        boolean legacy = hasActivityPermission(c)
-            && (s.contains("last_raw") || s.contains("sensor_hardware")
-                || s.contains("goal_done_date"));
-        if(legacy) s.edit().putBoolean("counting_enabled",true).apply();
-        return legacy;
+        if(s.contains("counting_enabled")) return s.getBoolean("counting_enabled",true);
+        return true;
     }
     public static void setCountingEnabled(Context c,boolean on){
         sp(c).edit().putBoolean("counting_enabled",on).apply();

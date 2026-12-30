@@ -12,9 +12,9 @@ public class BootReceiver extends BroadcastReceiver {
             // reading re-baselines instead of counting from zero.
             Prefs.sp(c).edit().putLong("last_raw",-1).apply();
             Prefs.clearCadence(c);
-            // Restart counting ONLY if the user had it enabled and the
-            // permission is still granted; otherwise no service and no live
-            // notification after boot.
+            // Counting is automatic: restart after boot by itself if the
+            // permission is still granted; otherwise no service and no
+            // live notification after boot.
             StepService.startIfEnabled(c);
             StepWidget.updateAll(c);
             Reminders.scheduleAll(c);
