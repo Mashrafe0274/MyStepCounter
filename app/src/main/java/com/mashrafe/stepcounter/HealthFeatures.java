@@ -494,8 +494,8 @@ public class HealthFeatures {
         sc.addView(listBtn,a.lpW());
         a.gap(sc,8);
         EditText search=new EditText(a);
-        search.setHint(a.t("খাবারের নাম খুঁজুন… যেমন ভাত, বিরিয়ানি",
-            "Search food… e.g. rice, biryani"));
+        search.setHint(a.t("খাবারের নাম খুঁজুন… প্রথম ২-৩ অক্ষর লিখলেই দেখাবে",
+            "Search food… type the first 2-3 letters"));
         search.setTextColor(a.TEXT); search.setHintTextColor(a.MUTED);
         search.setTextSize(a.ts(15));
         search.setBackground(a.roundBg(a.BG,a.BORDER,12));
@@ -506,29 +506,60 @@ public class HealthFeatures {
         sc.addView(results);
         Runnable renderResults=()->{
             results.removeAllViews();
-            String q=search.getText().toString().trim().toLowerCase(Locale.US);
-            int shown=0;
+            String q=search.getText().toString().trim();
+            // Live partial search (see FoodSearch): prefix first, then
+            // contains, small spelling differences tolerated. Built-in
+            // foods also match their scientific name from FoodData.
+            List<Object[]> hits=new ArrayList<>(); // {rank, order, foodOrCustom}
+            int order=0;
             for(String[] f:FOODS){
-                if(!q.isEmpty()&&!f[0].contains(q)
-                        &&!f[1].toLowerCase(Locale.US).contains(q)) continue;
-                if(shown>=25) break;
-                shown++;
-                final String[] food=f;
-                a.settingRow(results,"🍽️",foodName(a,f),foodServing(a,f),
-                    num(a,f[4])+" kcal",()->qtyDialog(a,foodName(a,food),
-                        a.bn()?food[0]:food[1],foodServing(a,food),
-                        Double.parseDouble(food[4])));
+                order++;
+                if(q.isEmpty()){
+                    if(hits.size()<25) hits.add(new Object[]{0,order,f});
+                    continue;
+                }
+                String sci="";
+                for(String[] d:FoodData.ITEMS)
+                    if(d[1].equals(f[0])||d[2].equals(f[1])){ sci=d[3]; break; }
+                int r=FoodSearch.rank(q,f[0],f[1],sci);
+                if(r!=FoodSearch.NO_MATCH) hits.add(new Object[]{r,order,f});
             }
             for(Db.CustomFood cf:db.customFoods()){
-                if(!q.isEmpty()&&!cf.name.toLowerCase(Locale.US).contains(q)) continue;
-                a.settingRow(results,"⭐",cf.name,
-                    (cf.serving.isEmpty()?a.t("নিজের খাবার","Custom food"):cf.serving),
-                    num(a,String.valueOf(Math.round(cf.kcal)))+" kcal",
-                    ()->qtyDialog(a,cf.name,cf.name,
-                        cf.serving.isEmpty()?a.t("১ পরিবেশন","1 serving"):cf.serving,
-                        cf.kcal));
+                order++;
+                if(q.isEmpty()){ hits.add(new Object[]{0,order,cf}); continue; }
+                int r=FoodSearch.rank(q,cf.name);
+                if(r!=FoodSearch.NO_MATCH) hits.add(new Object[]{r,order,cf});
             }
-            if(shown==0&&db.customFoods().isEmpty())
+            if(!q.isEmpty())
+                hits.sort((x,y)->!x[0].equals(y[0])
+                    ?Integer.compare((Integer)x[0],(Integer)y[0])
+                    :Integer.compare((Integer)x[1],(Integer)y[1]));
+            int total=hits.size();
+            int shown=0;
+            for(Object[] h:hits){
+                if(shown>=25) break;
+                shown++;
+                if(h[2] instanceof String[]){
+                    final String[] food=(String[])h[2];
+                    a.settingRow(results,"🍽️",foodName(a,food),foodServing(a,food),
+                        num(a,food[4])+" kcal",()->qtyDialog(a,foodName(a,food),
+                            a.bn()?food[0]:food[1],foodServing(a,food),
+                            Double.parseDouble(food[4])));
+                }else{
+                    final Db.CustomFood cf=(Db.CustomFood)h[2];
+                    a.settingRow(results,"⭐",cf.name,
+                        (cf.serving.isEmpty()?a.t("নিজের খাবার","Custom food"):cf.serving),
+                        num(a,String.valueOf(Math.round(cf.kcal)))+" kcal",
+                        ()->qtyDialog(a,cf.name,cf.name,
+                            cf.serving.isEmpty()?a.t("১ পরিবেশন","1 serving"):cf.serving,
+                            cf.kcal));
+                }
+            }
+            if(total>shown)
+                results.addView(a.tv(a.t("আরও ","")+num(a,total-shown)
+                    +a.t("টি মিল আছে — আরেকটু লিখুন।",
+                         " more matches — keep typing."),12.5f,false,a.MUTED));
+            if(total==0)
                 results.addView(a.tv(a.t("কিছু পাওয়া যায়নি — নিজের খাবার যোগ করুন।",
                     "Nothing found — add a custom food."),13,false,a.MUTED));
         };

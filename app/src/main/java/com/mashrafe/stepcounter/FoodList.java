@@ -91,8 +91,8 @@ public class FoodList {
             12.5f,false,a.MUTED));
         a.gap(c,8);
         EditText search=new EditText(a);
-        search.setHint(a.t("🔍 খাবার খুঁজুন — বাংলা, English বা Scientific নাম… যেমন আম, Mango, Mangifera",
-            "🔍 Search — Bangla, English or scientific name… e.g. আম, Mango, Mangifera"));
+        search.setHint(a.t("🔍 খাবার খুঁজুন — প্রথম ২-৩ অক্ষর লিখলেই মিল থাকা খাবার দেখাবে",
+            "🔍 Search — type the first 2-3 letters to see matching foods"));
         search.setTextColor(a.TEXT); search.setHintTextColor(a.MUTED);
         search.setTextSize(a.ts(14.5f));
         search.setBackground(a.roundBg(a.BG,a.BORDER,12));
@@ -114,14 +114,27 @@ public class FoodList {
         final int COLS=4;
         Runnable renderResults=()->{
             results.removeAllViews();
-            String q=search.getText().toString().trim().toLowerCase(Locale.US);
+            String q=search.getText().toString().trim();
             List<String[]> filtered=new ArrayList<>();
-            for(String[] f:FoodData.ITEMS){
-                if(!selectedCat[0].isEmpty()&&!f[0].equals(selectedCat[0])) continue;
-                if(!q.isEmpty()&&!f[1].contains(q)
-                        &&!f[2].toLowerCase(Locale.US).contains(q)
-                        &&!f[3].toLowerCase(Locale.US).contains(q)) continue;
-                filtered.add(f);
+            if(q.isEmpty()){
+                for(String[] f:FoodData.ITEMS){
+                    if(!selectedCat[0].isEmpty()&&!f[0].equals(selectedCat[0])) continue;
+                    filtered.add(f);
+                }
+            }else{
+                // Live partial search: prefix matches first, then word
+                // prefix, then contains; small spelling differences and
+                // Banglish spellings tolerated (see FoodSearch).
+                List<int[]> scored=new ArrayList<>();
+                for(int i=0;i<FoodData.ITEMS.length;i++){
+                    String[] f=FoodData.ITEMS[i];
+                    if(!selectedCat[0].isEmpty()&&!f[0].equals(selectedCat[0])) continue;
+                    int r=FoodSearch.rank(q,f[1],f[2],f[3]);
+                    if(r!=FoodSearch.NO_MATCH) scored.add(new int[]{r,i});
+                }
+                scored.sort((x,y)->x[0]!=y[0]?Integer.compare(x[0],y[0])
+                                             :Integer.compare(x[1],y[1]));
+                for(int[] s:scored) filtered.add(FoodData.ITEMS[s[1]]);
             }
             int serial=0;
             String lastCat=null;
