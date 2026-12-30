@@ -2007,15 +2007,24 @@ public class MainActivity extends Activity {
         editAll.setOnClickListener(v->go("editdetails"));
         e.addView(editAll,lpW());
         LinearLayout bk=card(root);
-        bk.addView(tv(t("💾 Backup","💾 Backup"),16,true,TEXT));
-        gap(bk,6);
-        bk.addView(tv(t("অ্যাপ মুছে ফেললে ফোনের তথ্যও মুছে যায়। Backup ফাইল আলাদা জায়গায় থাকলে সব ফিরিয়ে আনা যায়।",
-                "Uninstalling deletes app data. A backup file kept separately restores everything."),12.5f,false,MUTED));
-        gap(bk,10);
-        Button bkBtn=btn(t("💾 এখনই Backup নিন","💾 Back up now"),true);
-        bkBtn.setOnClickListener(v->exportBackup());
-        bk.addView(bkBtn,lpW());
-        addAutoBackupReloadRow(bk);
+        boolean autoReady=!sp().getString("auto_backup_folder","").isEmpty()
+                &&sp().getLong("last_auto_backup_at",0)>0;
+        if(autoReady){
+            // Folder picked once and a backup already exists: keep it simple —
+            // only the Auto Backup row, 🔄 and Change Folder. Manual
+            // export/import/restore stay in Settings → Data (Backup).
+            addAutoBackupReloadRow(bk);
+        }else{
+            bk.addView(tv(t("💾 Backup","💾 Backup"),16,true,TEXT));
+            gap(bk,6);
+            bk.addView(tv(t("অ্যাপ মুছে ফেললে ফোনের তথ্যও মুছে যায়। Backup ফাইল আলাদা জায়গায় থাকলে সব ফিরিয়ে আনা যায়।",
+                    "Uninstalling deletes app data. A backup file kept separately restores everything."),12.5f,false,MUTED));
+            gap(bk,10);
+            Button bkBtn=btn(t("💾 এখনই Backup নিন","💾 Back up now"),true);
+            bkBtn.setOnClickListener(v->exportBackup());
+            bk.addView(bkBtn,lpW());
+            addAutoBackupReloadRow(bk);
+        }
     }
     /** 🔄 reload beside Backup: re-back-up immediately to the SAME folder
      *  (picked once). Shows last backup time/status. */
@@ -2041,6 +2050,13 @@ public class MainActivity extends Activity {
         reload.setOnClickListener(v->reloadAutoBackup());
         line.addView(reload);
         parent.addView(line,lpW());
+        if(!folder.isEmpty()){
+            gap(parent,6);
+            TextView change=tv(t("🗂️ Folder বদলান (Change Folder)","🗂️ Change Folder"),12,true,ACCENT2);
+            change.setPadding(dp(2),dp(6),dp(2),dp(6));
+            change.setOnClickListener(v->pickAutoBackupFolder());
+            parent.addView(change);
+        }
     }
     void reloadAutoBackup(){
         String folder=sp().getString("auto_backup_folder","");
