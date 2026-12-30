@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
     String histTab="7";
     boolean expandPrivacy=false, expandAbout=false, expandDesign=false, drawerOpen=false;
     String searchQuery="";
+    // Edit Details draft state is declared with the form code below.
     final Handler handler=new Handler(Looper.getMainLooper());
     boolean resumed=false;
     boolean refreshChain=false;
@@ -244,6 +245,9 @@ public class MainActivity extends Activity {
         screen=s; param=p; pendingAnim=true; pendingScroll=0; render();
     }
     void goRoot(String s){
+        if(screen.equals("editdetails")&&editDirty()&&!s.equals("editdetails")){
+            confirmLeaveEditDetails(()->{ clearEditDraft(); goRoot(s); }); return;
+        }
         stopMetronome(); breathingGen++;
         // Switching root tabs: keep each tab's scroll position.
         tabScroll.put(screen+"|"+param,curScroll());
@@ -254,6 +258,9 @@ public class MainActivity extends Activity {
     }
     @Override public void onBackPressed(){
         if(drawerOpen){ drawerOpen=false; render(); return; }
+        if(screen.equals("editdetails")&&editDirty()){
+            confirmLeaveEditDetails(this::leaveEditDetails); return;
+        }
         if(!stack.isEmpty()){
             String[] prev=stack.remove(stack.size()-1);
             screen=prev[0]; param=prev[1];
@@ -321,35 +328,79 @@ public class MainActivity extends Activity {
         pad(b,14,8,14,8);
         return b;
     }
+    /** User avatar: only the photo the USER picked (user_photo_uri).
+     *  No picture is pre-filled — with no photo it shows initials once a
+     *  name is set, otherwise a neutral person placeholder. The bundled
+     *  developer picture is used only by developerAvatarView(). */
     View avatarView(int sizeDp){
-        if(sp().getBoolean("avatar_photo",true)){
+        String uri=sp().getString("user_photo_uri","");
+        if(uri!=null&&!uri.isEmpty()){
             try{
-                ImageView iv=new ImageView(this);
-                iv.setImageBitmap(BitmapFactory.decodeResource(getResources(),R.drawable.profile));
-                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                iv.setLayoutParams(lp(dp(sizeDp),dp(sizeDp)));
-                iv.setClipToOutline(true);
-                iv.setOutlineProvider(new ViewOutlineProvider(){
-                    @Override public void getOutline(View view,Outline o){
-                        o.setOval(0,0,view.getWidth(),view.getHeight());
-                    }
-                });
-                FrameLayout f=new FrameLayout(this);
-                f.setLayoutParams(lp(dp(sizeDp),dp(sizeDp)));
-                f.setBackground(roundBg(Color.TRANSPARENT,ACCENT,999));
-                f.addView(iv);
-                return f;
+                android.graphics.Bitmap bmp=decodeUriBitmap(Uri.parse(uri),512);
+                if(bmp!=null) return circleImage(bmp,sizeDp);
             }catch(Exception ignored){}
         }
-        TextView v=tv(initials(),sizeDp*0.36f,true,Color.WHITE);
+        boolean named=Prefs.isNameSet(this);
+        TextView v=tv(named?initials():"👤",sizeDp*(named?0.36f:0.44f),true,Color.WHITE);
         v.setGravity(Gravity.CENTER);
         v.setLayoutParams(lp(dp(sizeDp),dp(sizeDp)));
         v.setBackground(roundBg(Color.parseColor("#4C1D95"),ACCENT,999));
         return v;
     }
+    /** Developer credit picture (separate from the user's profile photo). */
+    View developerAvatarView(int sizeDp){
+        try{
+            android.graphics.Bitmap bmp=BitmapFactory.decodeResource(getResources(),R.drawable.profile);
+            if(bmp!=null) return circleImage(bmp,sizeDp);
+        }catch(Exception ignored){}
+        TextView v=tv("M",sizeDp*0.36f,true,Color.WHITE);
+        v.setGravity(Gravity.CENTER);
+        v.setLayoutParams(lp(dp(sizeDp),dp(sizeDp)));
+        v.setBackground(roundBg(Color.parseColor("#4C1D95"),ACCENT,999));
+        return v;
+    }
+    View circleImage(android.graphics.Bitmap bmp,int sizeDp){
+        ImageView iv=new ImageView(this);
+        iv.setImageBitmap(bmp);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setLayoutParams(lp(dp(sizeDp),dp(sizeDp)));
+        iv.setClipToOutline(true);
+        iv.setOutlineProvider(new ViewOutlineProvider(){
+            @Override public void getOutline(View view,Outline o){
+                o.setOval(0,0,view.getWidth(),view.getHeight());
+            }
+        });
+        FrameLayout f=new FrameLayout(this);
+        f.setLayoutParams(lp(dp(sizeDp),dp(sizeDp)));
+        f.setBackground(roundBg(Color.TRANSPARENT,ACCENT,999));
+        f.addView(iv);
+        return f;
+    }
+    android.graphics.Bitmap decodeUriBitmap(Uri uri,int maxPx)throws Exception{
+        BitmapFactory.Options bounds=new BitmapFactory.Options();
+        bounds.inJustDecodeBounds=true;
+        try(InputStream is=getContentResolver().openInputStream(uri)){
+            BitmapFactory.decodeStream(is,null,bounds);
+        }
+        int sample=1;
+        while(bounds.outWidth/sample>maxPx||bounds.outHeight/sample>maxPx) sample*=2;
+        BitmapFactory.Options opt=new BitmapFactory.Options();
+        opt.inSampleSize=sample;
+        try(InputStream is=getContentResolver().openInputStream(uri)){
+            return BitmapFactory.decodeStream(is,null,opt);
+        }
+    }
+    void pickProfilePhoto(){
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                |Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try{ startActivityForResult(i,47); }catch(Exception ignored){}
+    }
     String initials(){
         String n=Prefs.name(this).trim();
-        if(n.isEmpty()) return "M";
+        if(n.isEmpty()) return "";
         String[] parts=n.split("\\s+");
         String s=parts[0].substring(0,1).toUpperCase(Locale.US);
         if(parts.length>1) s+=parts[parts.length-1].substring(0,1).toUpperCase(Locale.US);
@@ -556,6 +607,7 @@ public class MainActivity extends Activity {
             case "routemap": screenRouteMap(content,param); break;
             case "setup": screenSetup(content); break;
             case "profile": screenProfile(content); break;
+            case "editdetails": screenEditDetails(content); break;
             case "settings": screenSettings(content); break;
             case "search": screenSearch(content); break;
             case "notifs": screenNotifs(content); break;
@@ -670,6 +722,7 @@ public class MainActivity extends Activity {
             case "weightlog": return t("ওজনের হিসাব","Weight Log");
             case "routemap": return t("GPS Route","GPS Route");
             case "profile": return "Profile";
+            case "editdetails": return t("তথ্য বদলান","Edit Details");
             case "settings": return "Settings";
             case "search": return t("খুঁজুন","Search");
             case "notifs": return t("নোটিফিকেশন","Notifications");
@@ -699,6 +752,7 @@ public class MainActivity extends Activity {
             case "running": return t("দৌড়ের সময় ও দূরত্ব","Run time & distance");
             case "walking": return t("হাঁটার সময় ও দূরত্ব","Walk time & distance");
             case "profile": return t("আপনার তথ্য","Your details");
+            case "editdetails": return t("সব তথ্য এক পেজে, এক Save","All details, one page, one Save");
             case "privacy": return t("তথ্য থাকে শুধু আপনার ফোনে","Your data stays on your phone");
             case "daycount": return t("মোট সক্রিয় দিন ও Streak","Total active days & streak");
             case "reminders": return t("হাঁটা ও Goal-এর Reminder","Walk & goal reminders");
@@ -767,10 +821,10 @@ public class MainActivity extends Activity {
         int h=Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         if(bn()){
             String g=h<5?"শুভ রাত":h<12?"শুভ সকাল":h<16?"শুভ দুপুর":h<19?"শুভ বিকাল":"শুভ সন্ধ্যা";
-            return g+", "+Prefs.name(this)+" 👋";
+            return Prefs.isNameSet(this)?g+", "+Prefs.name(this)+" 👋":g+" 👋";
         }
         String g=h<12?"Good morning":h<17?"Good afternoon":"Good evening";
-        return g+", "+Prefs.name(this)+" 👋";
+        return Prefs.isNameSet(this)?g+", "+Prefs.name(this)+" 👋":g+" 👋";
     }
     void screenHome(LinearLayout root){
         Db db=Db.get(this);
@@ -803,7 +857,8 @@ public class MainActivity extends Activity {
         c.addView(head);
         gap(c,10);
         LinearLayout main=row();
-        Ring ring=new Ring(goal>0?(float)today.steps/goal:0,pct+"%","Goal\n"+fmtInt(goal)+" Steps");
+        Ring ring=new Ring(goal>0?(float)today.steps/goal:0,goal>0?pct+"%":"—",
+                goal>0?"Goal\n"+fmtInt(goal)+" Steps":t("Goal\nবসানো হয়নি","Goal\nNot set"));
         ring.setOnClickListener(v->go("hourly",Db.today()));
         main.addView(ring);
         gapH(main,14);
@@ -839,6 +894,15 @@ public class MainActivity extends Activity {
         right.addView(meta);
         main.addView(right,new LinearLayout.LayoutParams(0,-2,1f));
         c.addView(main);
+        if(goal<=0){
+            gap(c,10);
+            Button goalBtn=btn(t("🎯 Daily Goal বসান","🎯 Set your Daily Goal"),true);
+            goalBtn.setOnClickListener(v->go("editdetails"));
+            c.addView(goalBtn,lpW());
+            gap(c,5);
+            c.addView(tv(t("Goal বসালে অগ্রগতি আর Streak হিসাব হবে। পরামর্শ: "+fmtInt(Prefs.SUGGESTED_GOAL)+" Steps।",
+                    "Set a goal to track progress and streaks. Suggestion: "+fmtInt(Prefs.SUGGESTED_GOAL)+" steps."),12,false,MUTED));
+        }
         // week bars
         List<Db.Day> week=db.lastDays(7);
         int[] vals=new int[7]; String[] labs=new String[7];
@@ -989,9 +1053,9 @@ public class MainActivity extends Activity {
             LinearLayout left=col();
             left.addView(tv(dateLabel(d.date),13.5f,true,TEXT));
             left.addView(tv(Prefs.formatDistance(this,d.steps)
-                    +" • "+d.activeMin+" min"+(d.steps>=goal?t(" • ✅ Goal পূরণ"," • ✅ Goal met"):""),11.5f,false,MUTED));
+                    +" • "+d.activeMin+" min"+(d.metGoal(goal)?t(" • ✅ Goal পূরণ"," • ✅ Goal met"):""),11.5f,false,MUTED));
             line.addView(left,new LinearLayout.LayoutParams(0,-2,1f));
-            line.addView(tv(fmtInt(d.steps)+" Steps",15,true,d.steps>=goal?ACCENT2:TEXT));
+            line.addView(tv(fmtInt(d.steps)+" Steps",15,true,d.metGoal(goal)?ACCENT2:TEXT));
             r.addView(line);
             r.setOnClickListener(v->go("day",d.date));
         }
@@ -1041,14 +1105,17 @@ public class MainActivity extends Activity {
         c.addView(tv(dateLabel(date),16,true,TEXT));
         gap(c,8);
         LinearLayout main=row();
-        main.addView(new Ring(goal>0?(float)d.steps/goal:0,
-                (goal>0?Math.min(100,d.steps*100/goal):0)+"%","Goal\n"+fmtInt(goal)));
+        int dayGoal=d.effectiveGoal(goal);
+        main.addView(new Ring(dayGoal>0?(float)d.steps/dayGoal:0,
+                dayGoal>0?(Math.min(100,d.steps*100/dayGoal))+"%":"—",
+                dayGoal>0?"Goal\n"+fmtInt(dayGoal):t("Goal\nবসানো হয়নি","Goal\nNot set")));
         gapH(main,14);
         LinearLayout right=col();
         right.addView(tv(fmtInt(d.steps),28,true,TEXT));
         right.addView(tv("Steps",12.5f,false,MUTED));
-        right.addView(tv(d.steps>=goal?t("✅ Goal পূরণ হয়েছে","✅ Goal met")
-                :t("Goal থেকে বাকি ","")+fmtInt(Math.max(0,goal-d.steps))+" Steps",12.5f,true,ACCENT2));
+        right.addView(tv(dayGoal<=0?t("Daily Goal বসানো হয়নি","Daily Goal not set")
+                :d.metGoal(goal)?t("✅ Goal পূরণ হয়েছে","✅ Goal met")
+                :t("Goal থেকে বাকি ","")+fmtInt(Math.max(0,dayGoal-d.steps))+" Steps",12.5f,true,ACCENT2));
         main.addView(right,new LinearLayout.LayoutParams(0,-2,1f));
         c.addView(main);
         String[][] rows={
@@ -1210,7 +1277,7 @@ public class MainActivity extends Activity {
         Badge(String id,String icon,String tb,String te,String db,String de,long target,long current){
             this.id=id;this.icon=icon;titleBn=tb;titleEn=te;descBn=db;descEn=de;this.target=target;this.current=current;
         }
-        boolean earned(){ return current>=target; }
+        boolean earned(){ return target>0&&current>=target; }
     }
     List<Badge> badges(){
         Db db=Db.get(this); int goal=Prefs.goal(this);
@@ -1559,7 +1626,7 @@ public class MainActivity extends Activity {
         View av=avatarView(92);
         c.addView(av);
         gap(c,9);
-        TextView nm=tv(Prefs.name(this),19,true,TEXT); nm.setGravity(Gravity.CENTER);
+        TextView nm=tv(Prefs.isNameSet(this)?Prefs.name(this):t("নাম বসান","Add your name"),19,true,TEXT); nm.setGravity(Gravity.CENTER);
         c.addView(nm);
         TextView sub=tv(t("👣 My Step Counter ব্যবহারকারী","👣 My Step Counter user"),12,false,MUTED);
         sub.setGravity(Gravity.CENTER);
@@ -1572,7 +1639,11 @@ public class MainActivity extends Activity {
 
         LinearLayout e=card(root);
         e.addView(tv(t("তথ্য বদলান","Edit Details"),17,true,TEXT));
-        settingRow(e,"👤",t("নাম","Name"),"",Prefs.name(this),()->
+        gap(e,8);
+        Button editAll=btn(t("✏️ সব তথ্য এক পেজে বদলান","✏️ Edit all details on one page"),true);
+        editAll.setOnClickListener(v->go("editdetails"));
+        e.addView(editAll,lpW());
+        settingRow(e,"👤",t("নাম","Name"),"",Prefs.isNameSet(this)?Prefs.name(this):t("নাম বসান","Add name"),()->
             inputDialog(t("নাম","Name"),Prefs.name(this),false,v->{
                 if(!v.isEmpty()){ sp().edit().putString("name",v).apply(); render(); }
             }));
@@ -1587,8 +1658,8 @@ public class MainActivity extends Activity {
                     else badInput(t("Weight ঠিকমতো লিখুন (kg-তে, যেমন 65)","Enter weight in kg, e.g. 65")); }
                 catch(Exception ex){ badInput(t("Weight ঠিকমতো লিখুন (kg-তে, যেমন 65)","Enter weight in kg, e.g. 65")); }
             }));
-        settingRow(e,"🎯","Daily Goal","",fmtInt(Prefs.goal(this))+" Steps",()->
-            inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
+        settingRow(e,"🎯","Daily Goal","",Prefs.isGoalSet(this)?fmtInt(Prefs.goal(this))+" Steps":t("বসানো হয়নি","Not set"),()->
+            inputDialog("Daily Goal (Steps)",Prefs.isGoalSet(this)?String.valueOf(Prefs.goal(this)):"",true,v->{
                 try{ int g=Integer.parseInt(v); if(g>=100&&g<=100000){ Prefs.setGoal(this,g); StepWidget.updateAll(this); render(); }
                     else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
                 catch(Exception ex){ badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
@@ -1607,10 +1678,18 @@ public class MainActivity extends Activity {
                 sp().getString("sex","").equals("female")?1:0,idx->{
                     sp().edit().putString("sex",idx==1?"female":"male").apply(); render();
                 }));
-        toggleRow(e,"🖼️",t("Profile ছবি","Profile Photo"),
-            t("বন্ধ করলে নামের অক্ষর দেখাবে","Off shows your initials"),
-            sp().getBoolean("avatar_photo",true),()->{
-                sp().edit().putBoolean("avatar_photo",!sp().getBoolean("avatar_photo",true)).apply(); render();
+        boolean hasPhoto=!sp().getString("user_photo_uri","").isEmpty();
+        settingRow(e,"🖼️",t("Profile ছবি","Profile Photo"),
+            t("নিজের ছবি দিন, না দিলে নামের অক্ষর দেখাবে","Add your own photo, or initials are shown"),
+            hasPhoto?t("ছবি দেওয়া আছে","Photo added"):t("বসানো হয়নি","Not set"),()->{
+                if(hasPhoto){
+                    new AlertDialog.Builder(this,dialogStyle())
+                        .setTitle(t("Profile ছবি","Profile Photo"))
+                        .setItems(new String[]{t("ছবি বদলান","Change photo"),t("ছবি সরিয়ে দিন","Remove photo")},(d,w)->{
+                            if(w==0) pickProfilePhoto();
+                            else{ sp().edit().remove("user_photo_uri").apply(); render(); }
+                        }).show();
+                }else pickProfilePhoto();
             });
         healthCard(root);
         LinearLayout bk=card(root);
@@ -1837,7 +1916,7 @@ public class MainActivity extends Activity {
              "backup ব্যাকআপ export import ফাইল save","settings",""},
             {"settings","📡","Sensor",t("কোন sensor দিয়ে গোনা হচ্ছে","Which sensor counts steps"),
              "sensor সেন্সর offline অফলাইন accuracy সঠিক","sensor",""},
-            {"settings","🎯","Daily Goal",fmtInt(goal)+" Steps",
+            {"settings","🎯","Daily Goal",goal>0?fmtInt(goal)+" Steps":t("বসানো হয়নি","Not set"),
              "goal লক্ষ্য daily target টার্গেট","profile",""},
             {"settings","⏸️",t("Step গোনা বন্ধ/চালু","Pause / Resume counting"),"",
              "pause resume বন্ধ চালু counting গোনা","quick",""},
@@ -2132,7 +2211,8 @@ public class MainActivity extends Activity {
         LinearLayout c=card(root);
         c.addView(tv(t("আজকের সারাংশ","Today's Summary"),17.5f,true,TEXT));
         gap(c,7);
-        c.addView(tv(fmtInt(today.steps)+" / "+fmtInt(goal)+" Steps ("+(goal>0?Math.min(100,today.steps*100/goal):0)+"%)",17,true,ACCENT2));
+        c.addView(tv(goal>0?fmtInt(today.steps)+" / "+fmtInt(goal)+" Steps ("+Math.min(100,today.steps*100/goal)+"%)"
+                :fmtInt(today.steps)+" Steps • "+t("Goal বসানো হয়নি","Goal not set"),17,true,ACCENT2));
         c.addView(tv(String.format(Locale.US,"📍 %s   🔥 %.0f kcal   ⏱️ %d min",
                 Prefs.formatDistance(this,today.steps),Prefs.calories(this,today.steps),today.activeMin),12.5f,false,MUTED));
         gap(c,11);
@@ -2279,7 +2359,7 @@ public class MainActivity extends Activity {
     void screenDeveloper(LinearLayout root){
         LinearLayout c=card(root);
         LinearLayout head=row();
-        head.addView(avatarView(84));
+        head.addView(developerAvatarView(84));
         gapH(head,14);
         LinearLayout names=col();
         names.addView(tv(t("তৈরি করেছেন","Built by"),11,true,MUTED));
@@ -2472,8 +2552,8 @@ public class MainActivity extends Activity {
         // Counting
         LinearLayout cn=card(root);
         cn.addView(tv(t("Step গোনা","Counting"),17,true,TEXT));
-        settingRow(cn,"🎯","Daily Goal","",fmtInt(Prefs.goal(this))+" Steps",()->
-            inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
+        settingRow(cn,"🎯","Daily Goal","",Prefs.isGoalSet(this)?fmtInt(Prefs.goal(this))+" Steps":t("বসানো হয়নি","Not set"),()->
+            inputDialog("Daily Goal (Steps)",Prefs.isGoalSet(this)?String.valueOf(Prefs.goal(this)):"",true,v->{
                 try{ int gv=Integer.parseInt(v); if(gv>=100&&gv<=100000){
                     Prefs.setGoal(this,gv); StepWidget.updateAll(this); render(); }
                     else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
@@ -2891,6 +2971,7 @@ public class MainActivity extends Activity {
                 SharedPreferences.Editor ed=sp().edit()
                     .putString("name",profile.optString("name",Prefs.name(this)))
                     .putInt("goal",profile.optInt("goal",Prefs.goal(this)))
+                    .putBoolean("goal_set",profile.optInt("goal",Prefs.goal(this))>0)
                     .putInt("age",profile.optInt("age",sp().getInt("age",0)))
                     .putString("sex",profile.optString("sex",sp().getString("sex","")));
                 if(profile.has("height_set")){
@@ -2952,6 +3033,18 @@ public class MainActivity extends Activity {
             Db.get(this).updateSession(pendingPhotoSessionId,null,0,uri.toString(),null,0);
             Toast.makeText(this,t("✅ ছবি যোগ হয়েছে।","✅ Photo attached."),Toast.LENGTH_SHORT).show();
             render();
+        }else if(req==47){
+            try{
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }catch(Exception ignored){}
+            if(editPhotoPicking){
+                editPhotoPicking=false; editPhotoUri=uri.toString(); render();
+            }else{
+                sp().edit().putString("user_photo_uri",uri.toString()).apply();
+                Toast.makeText(this,t("✅ Profile ছবি বসানো হয়েছে।","✅ Profile photo set."),Toast.LENGTH_SHORT).show();
+                render();
+            }
         }else if(req==46){
             try{
                 getContentResolver().takePersistableUriPermission(uri,
@@ -3089,7 +3182,7 @@ public class MainActivity extends Activity {
         String firstDay=null;
         for(Db.Day d:all){
             if(d.steps>0){ activeDays++; firstDay=d.date; }
-            if(d.steps>=goal) goalDays++;
+            if(d.metGoal(goal)) goalDays++;
         }
         LinearLayout c=card(root);
         c.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -4705,13 +4798,264 @@ public class MainActivity extends Activity {
         render();
         handler.postDelayed(this::maybeShowUpdateSheet,450);
     }
+    // ---------- EDIT DETAILS (one page, one Save) ----------
+    // Draft survives re-renders (photo picker, unit toggle) via watchers.
+    final HashMap<String,String> editDraft=new HashMap<>();
+    String editInitial=null;          // snapshot for unsaved-changes check
+    String editPhotoUri=null;         // null = untouched, "" = remove, else new uri
+    boolean editPhotoPicking=false;   // picker launched from this form
+    String draftGet(String k){ String v=editDraft.get(k); return v==null?"":v; }
+    void initEditDraft(){
+        if(editInitial!=null) return;
+        editDraft.clear(); editPhotoUri=null;
+        boolean hSet=sp().getBoolean("height_set",false);
+        float cm=hSet?Prefs.heightCm(this):0f;
+        int[] fi=hSet?cmToFeetInch(cm):new int[]{0,0};
+        editDraft.put("name",Prefs.name(this));
+        editDraft.put("hunit",heightUnit());
+        editDraft.put("feet",hSet?String.valueOf(fi[0]):"");
+        editDraft.put("inch",hSet?String.valueOf(fi[1]):"");
+        editDraft.put("cm",hSet?String.format(Locale.US,"%.0f",cm):"");
+        editDraft.put("weight",sp().getBoolean("weight_set",false)
+                ?String.format(Locale.US,"%.0f",Prefs.weightKg(this)):"");
+        editDraft.put("goal",Prefs.isGoalSet(this)?String.valueOf(Prefs.goal(this)):"");
+        editDraft.put("age",sp().getInt("age",0)>0?String.valueOf(sp().getInt("age",0)):"");
+        editDraft.put("sex",sp().getString("sex",""));
+        editInitial=editSnapshot();
+    }
+    String editSnapshot(){
+        StringBuilder sb=new StringBuilder();
+        for(String k:new String[]{"name","hunit","feet","inch","cm","weight","goal","age","sex"})
+            sb.append(k).append('=').append(draftGet(k).trim()).append(';');
+        sb.append("photo=").append(editPhotoUri==null?"-":editPhotoUri);
+        return sb.toString();
+    }
+    boolean editDirty(){ return editInitial!=null&&!editSnapshot().equals(editInitial); }
+    void clearEditDraft(){ editDraft.clear(); editInitial=null; editPhotoUri=null; }
+    EditText formField(LinearLayout parent,String label,String hint,String key,boolean numeric){
+        parent.addView(tv(label,13.5f,true,MUTED));
+        gap(parent,4);
+        EditText et=new EditText(this);
+        et.setText(draftGet(key)); et.setHint(hint); et.setSingleLine(true);
+        et.setTextColor(TEXT); et.setHintTextColor(MUTED); et.setTextSize(ts(16));
+        et.setBackground(roundBg(BG,BORDER,12));
+        if(numeric) et.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        int p=dp(14); et.setPadding(p,dp(11),p,dp(11));
+        et.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+            public void onTextChanged(CharSequence s,int a,int b,int c){
+                editDraft.put(key,s.toString());
+            }
+            public void afterTextChanged(android.text.Editable s){}
+        });
+        parent.addView(et,lpW());
+        gap(parent,12);
+        return et;
+    }
+    void choiceBtn(Button b,boolean on){
+        b.setBackground(roundBg(on?ACCENT:CARD,on?ACCENT:BORDER,14));
+        b.setTextColor(on?Color.parseColor("#052E16"):TEXT);
+    }
+    void screenEditDetails(LinearLayout root){
+        initEditDraft();
+        LinearLayout c=card(root);
+        c.addView(tv(t("✏️ তথ্য বদলান","✏️ Edit Details"),18,true,TEXT));
+        gap(c,5);
+        c.addView(tv(t("সব তথ্য এক পেজেই বসান, শেষে একবার Save চাপুন। যেটা বসাতে চান না, খালি রাখুন।",
+                "Fill everything on this one page, then tap Save once. Leave anything you don't want empty."),12.5f,false,MUTED));
+        gap(c,14);
+        // photo
+        LinearLayout photoRow=row();
+        String shownPhoto=editPhotoUri!=null?editPhotoUri:sp().getString("user_photo_uri","");
+        View av;
+        if(shownPhoto!=null&&!shownPhoto.isEmpty()){
+            android.graphics.Bitmap bmp=null;
+            try{ bmp=decodeUriBitmap(Uri.parse(shownPhoto),512); }catch(Exception ignored){}
+            av=bmp!=null?circleImage(bmp,64):avatarView(64);
+        }else av=avatarView(64);
+        photoRow.addView(av);
+        gapH(photoRow,12);
+        LinearLayout photoBtns=col();
+        Button pick=btn(t("🖼️ Profile ছবি দিন","🖼️ Add profile photo"),false);
+        pick.setOnClickListener(v->{ editPhotoPicking=true; pickProfilePhoto(); });
+        photoBtns.addView(pick,lpW());
+        if(shownPhoto!=null&&!shownPhoto.isEmpty()){
+            gap(photoBtns,7);
+            Button rm=btn(t("ছবি সরিয়ে দিন","Remove photo"),false);
+            rm.setOnClickListener(v->{ editPhotoUri=""; render(); });
+            photoBtns.addView(rm,lpW());
+        }
+        photoRow.addView(photoBtns,new LinearLayout.LayoutParams(0,-2,1f));
+        c.addView(photoRow,lpW());
+        gap(c,14);
+        formField(c,t("👤 নাম","👤 Name"),t("নাম বসান","Enter your name"),"name",false);
+        // height unit + fields
+        c.addView(tv("📏 Height",13.5f,true,MUTED));
+        gap(c,6);
+        boolean useFt=draftGet("hunit").equals("ft");
+        LinearLayout unitRow=row();
+        Button ftBtn=btn(t("ফুট / ইঞ্চি","Feet / Inch"),false);
+        Button cmBtn=btn("Cm",false);
+        choiceBtn(ftBtn,useFt); choiceBtn(cmBtn,!useFt);
+        ftBtn.setOnClickListener(v->{ editDraft.put("hunit","ft"); render(); });
+        cmBtn.setOnClickListener(v->{ editDraft.put("hunit","cm"); render(); });
+        unitRow.addView(ftBtn,new LinearLayout.LayoutParams(0,-2,1f));
+        gapH(unitRow,8);
+        unitRow.addView(cmBtn,new LinearLayout.LayoutParams(0,-2,1f));
+        c.addView(unitRow,lpW());
+        gap(c,10);
+        if(useFt){
+            LinearLayout ftRow=row();
+            LinearLayout ftCol=col();
+            formField(ftCol,t("ফুট (Feet)","Feet"),t("যেমন 5","e.g. 5"),"feet",true);
+            LinearLayout inCol=col();
+            formField(inCol,t("ইঞ্চি (Inch)","Inch"),t("যেমন 9","e.g. 9"),"inch",true);
+            ftRow.addView(ftCol,new LinearLayout.LayoutParams(0,-2,1f));
+            gapH(ftRow,10);
+            ftRow.addView(inCol,new LinearLayout.LayoutParams(0,-2,1f));
+            c.addView(ftRow,lpW());
+        }else{
+            formField(c,"Cm",t("যেমন 175","e.g. 175"),"cm",true);
+        }
+        formField(c,"⚖️ Weight (kg)",t("যেমন 65","e.g. 65"),"weight",true);
+        formField(c,"🎯 Daily Goal (Steps)",t("যেমন ","e.g. ")+fmtInt(Prefs.SUGGESTED_GOAL),"goal",true);
+        c.addView(tv(t("পরামর্শ: প্রতিদিন "+fmtInt(Prefs.SUGGESTED_GOAL)+" Steps। নিজের মতো করে বসান, খালি রাখলেও চলবে।",
+                "Suggestion: "+fmtInt(Prefs.SUGGESTED_GOAL)+" steps a day. Set your own, or leave empty."),12,false,MUTED));
+        gap(c,12);
+        formField(c,t("🎂 বয়স (Age)","🎂 Age"),t("যেমন 25","e.g. 25"),"age",true);
+        c.addView(tv(t("⚧️ লিঙ্গ (Sex)","⚧️ Sex"),13.5f,true,MUTED));
+        gap(c,6);
+        String sex=draftGet("sex");
+        LinearLayout sexRow=row();
+        Button male=btn(t("পুরুষ","Male"),false);
+        Button female=btn(t("মহিলা","Female"),false);
+        Button none=btn(t("বসানো হয়নি","Not set"),false);
+        choiceBtn(male,sex.equals("male"));
+        choiceBtn(female,sex.equals("female"));
+        choiceBtn(none,sex.isEmpty());
+        male.setOnClickListener(v->{ editDraft.put("sex","male"); render(); });
+        female.setOnClickListener(v->{ editDraft.put("sex","female"); render(); });
+        none.setOnClickListener(v->{ editDraft.put("sex",""); render(); });
+        sexRow.addView(male,new LinearLayout.LayoutParams(0,-2,1f));
+        gapH(sexRow,8);
+        sexRow.addView(female,new LinearLayout.LayoutParams(0,-2,1f));
+        gapH(sexRow,8);
+        sexRow.addView(none,new LinearLayout.LayoutParams(0,-2,1f));
+        c.addView(sexRow,lpW());
+        gap(c,16);
+        Button save=btn(t("💾 Save করুন","💾 Save"),true);
+        save.setOnClickListener(v->saveEditDetails());
+        c.addView(save,lpW());
+        gap(c,9);
+        Button cancel=btn(t("বাতিল","Cancel"),false);
+        cancel.setOnClickListener(v->confirmLeaveEditDetails(this::leaveEditDetails));
+        c.addView(cancel,lpW());
+    }
+    void leaveEditDetails(){
+        clearEditDraft();
+        if(!stack.isEmpty()){
+            String[] prev=stack.remove(stack.size()-1);
+            screen=prev[0]; param=prev[1];
+            pendingScroll=prev.length>2?parseScroll(prev[2]):0;
+        }else{ screen="profile"; param=""; }
+        pendingAnim=true; render();
+    }
+    void confirmLeaveEditDetails(Runnable leave){
+        if(!editDirty()){ leave.run(); return; }
+        new AlertDialog.Builder(this,dialogStyle())
+            .setTitle(t("Save করা হয়নি","Unsaved changes"))
+            .setMessage(t("বদলানো তথ্য Save করা হয়নি। Save করে যাবেন, নাকি বাদ দিয়ে যাবেন?",
+                    "Your changes are not saved. Save them, or discard?"))
+            .setPositiveButton(t("💾 Save করুন","💾 Save"),(d,w)->saveEditDetails())
+            .setNegativeButton(t("বাদ দিন","Discard"),(d,w)->{ clearEditDraft(); leave.run(); })
+            .setNeutralButton(t("থাকুন","Stay"),null)
+            .show();
+    }
+    void saveEditDetails(){
+        ArrayList<String> errors=new ArrayList<>();
+        String name=draftGet("name").trim();
+        boolean useFt=draftGet("hunit").equals("ft");
+        float heightCm=0; boolean heightEmpty;
+        if(useFt){
+            String f=draftGet("feet").trim(), in=draftGet("inch").trim();
+            heightEmpty=f.isEmpty()&&in.isEmpty();
+            if(!heightEmpty){
+                try{
+                    int feet=Integer.parseInt(f), inch=in.isEmpty()?0:Integer.parseInt(in);
+                    if(feet<3||feet>7||inch<0||inch>11) throw new Exception();
+                    heightCm=(feet*12+inch)*2.54f;
+                }catch(Exception e){
+                    errors.add(t("Height: ফুট 3 থেকে 7, ইঞ্চি 0 থেকে 11 লিখুন (যেমন 5 ফুট 9 ইঞ্চি)।",
+                            "Height: feet 3-7, inch 0-11 (e.g. 5 ft 9 in)."));
+                }
+            }
+        }else{
+            String cmS=draftGet("cm").trim();
+            heightEmpty=cmS.isEmpty();
+            if(!heightEmpty){
+                try{
+                    heightCm=Float.parseFloat(cmS);
+                    if(heightCm<=80f||heightCm>=250f) throw new Exception();
+                }catch(Exception e){
+                    errors.add(t("Height: cm-এ ঠিকমতো লিখুন (যেমন 175)।",
+                            "Height: enter cm correctly (e.g. 175)."));
+                }
+            }
+        }
+        float weight=0; String wS=draftGet("weight").trim();
+        if(!wS.isEmpty()){
+            try{ weight=Float.parseFloat(wS); if(weight<=20||weight>=300) throw new Exception(); }
+            catch(Exception e){ errors.add(t("Weight: kg-তে ঠিকমতো লিখুন (যেমন 65)।",
+                    "Weight: enter kg correctly (e.g. 65).")); }
+        }
+        int goal=0; String gS=draftGet("goal").trim();
+        if(!gS.isEmpty()){
+            try{ goal=Integer.parseInt(gS); if(goal<100||goal>100000) throw new Exception(); }
+            catch(Exception e){ errors.add(t("Daily Goal: 100 থেকে 100,000 Steps-এর মধ্যে লিখুন।",
+                    "Daily Goal: enter 100 to 100,000 steps.")); }
+        }
+        int age=0; String aS=draftGet("age").trim();
+        if(!aS.isEmpty()){
+            try{ age=Integer.parseInt(aS); if(age<=5||age>=120) throw new Exception(); }
+            catch(Exception e){ errors.add(t("বয়স: ঠিকমতো লিখুন (যেমন 25)।",
+                    "Age: enter correctly (e.g. 25).")); }
+        }
+        if(!errors.isEmpty()){
+            StringBuilder sb=new StringBuilder();
+            for(String e:errors) sb.append("• ").append(e).append("\n");
+            new AlertDialog.Builder(this,dialogStyle())
+                .setTitle(t("কিছু তথ্য ঠিক করুন","Please fix these"))
+                .setMessage(sb.toString().trim())
+                .setPositiveButton(t("ঠিক আছে","OK"),null).show();
+            return; // stay on the form, nothing saved
+        }
+        SharedPreferences.Editor ed=sp().edit();
+        ed.putString("name",name);
+        ed.putString("height_unit",useFt?"ft":"cm");
+        if(heightEmpty){ ed.remove("height"); ed.putBoolean("height_set",false); }
+        else{ ed.putFloat("height",heightCm); ed.putBoolean("height_set",true); }
+        if(wS.isEmpty()){ ed.remove("weight"); ed.putBoolean("weight_set",false); }
+        else{ ed.putFloat("weight",weight); ed.putBoolean("weight_set",true); }
+        if(aS.isEmpty()) ed.remove("age"); else ed.putInt("age",age);
+        ed.putString("sex",draftGet("sex"));
+        if(editPhotoUri!=null){
+            if(editPhotoUri.isEmpty()) ed.remove("user_photo_uri");
+            else ed.putString("user_photo_uri",editPhotoUri);
+        }
+        ed.apply();
+        if(gS.isEmpty()) sp().edit().remove("goal").putBoolean("goal_set",false).apply();
+        else Prefs.setGoal(this,goal);
+        StepWidget.updateAll(this);
+        Toast.makeText(this,t("✅ সব তথ্য Save হয়েছে।","✅ All details saved."),Toast.LENGTH_SHORT).show();
+        leaveEditDetails();
+    }
     void screenSetup(LinearLayout root){
         LinearLayout c=card(root);
         c.addView(tv(t("👋 স্বাগতম!","👋 Welcome!"),20,true,TEXT));
         gap(c,6);
         c.addView(tv(t("শুরু করার আগে আপনার কিছু তথ্য দিন — এতে Distance, Calories, BMI আর BMR ঠিকমতো হিসাব হবে। পরে Profile থেকে বদলাতে পারবেন।",
                 "A few details first — they make Distance, Calories, BMI and BMR accurate. Change them anytime in Profile."),13,false,MUTED));
-        settingRow(c,"👤",t("নাম","Name"),"",Prefs.name(this),()->
+        settingRow(c,"👤",t("নাম","Name"),"",Prefs.isNameSet(this)?Prefs.name(this):t("নাম বসান","Add name"),()->
             inputDialog(t("নাম","Name"),Prefs.name(this),false,v->{
                 if(!v.isEmpty()) sp().edit().putString("name",v).apply(); render();
             }));
@@ -4736,13 +5080,17 @@ public class MainActivity extends Activity {
                 sp().getString("sex","").equals("female")?1:0,idx->{
                     sp().edit().putString("sex",idx==1?"female":"male").apply(); render();
                 }));
-        settingRow(c,"🎯","Daily Goal","Steps",fmtInt(Prefs.goal(this)),()->
-            inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
+        settingRow(c,"🎯","Daily Goal","Steps",Prefs.isGoalSet(this)?fmtInt(Prefs.goal(this)):t("বসানো হয়নি","Not set"),()->
+            inputDialog("Daily Goal (Steps)",Prefs.isGoalSet(this)?String.valueOf(Prefs.goal(this)):"",true,v->{
                 try{ int g=Integer.parseInt(v); if(g>=1000&&g<=100000){ Prefs.setGoal(this,g); render(); }
                     else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
                 catch(Exception ex){ badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
             }));
         gap(c,12);
+        Button allBtn=btn(t("✏️ সব তথ্য এক পেজে বসান","✏️ Fill all details on one page"),false);
+        allBtn.setOnClickListener(v->go("editdetails"));
+        c.addView(allBtn,lpW());
+        gap(c,10);
         Button permBtn=btn(t("👣 Step গোনা চালু করুন (ইচ্ছে হলে)","👣 Enable step counting (optional)"),false);
         permBtn.setOnClickListener(v->enableCounting());
         c.addView(permBtn,lpW());

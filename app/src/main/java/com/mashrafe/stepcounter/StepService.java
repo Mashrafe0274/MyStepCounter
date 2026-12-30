@@ -516,7 +516,7 @@ public class StepService extends Service implements SensorEventListener {
                     paused?(bn?"▶️ আবার শুরু":"▶️ Resume"):(bn?"⏸️ বিরতি":"⏸️ Pause"),pi).build());
         }else{
             b.setContentTitle("My Step Counter");
-            b.setContentText(steps+" / "+goal+" Steps"+distSuffix
+            b.setContentText((goal>0?steps+" / "+goal+" Steps":steps+" Steps")+distSuffix
                     +(Prefs.paused(this)?(bn?" • বন্ধ আছে":" • Paused"):""));
         }
         return b.build();

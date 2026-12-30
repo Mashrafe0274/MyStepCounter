@@ -185,7 +185,7 @@ public class Reminders extends BroadcastReceiver {
         int goal=Prefs.goal(c);
         String title,body;
         if("goal".equals(kind)){
-            if(steps>=goal) return; // already done, don't nag
+            if(goal<=0||steps>=goal) return; // no goal set / already done
             title=bn?"🎯 Goal থেকে আর একটু বাকি":"🎯 Almost at your goal";
             body=bn?("আজ "+steps+" Steps হয়েছে, Goal "+goal+"। আর "+(goal-steps)+" Steps হাঁটলেই পূরণ হবে ইনশাআল্লাহ।")
                    :("You have "+steps+" of "+goal+" steps. Only "+(goal-steps)+" to go.");

@@ -107,8 +107,9 @@ public class StepWidget extends AppWidgetProvider {
         int pct=goal>0?steps*100/goal:0;
         RemoteViews rv=new RemoteViews(c.getPackageName(),R.layout.widget_steps);
         rv.setTextViewText(R.id.widget_steps,fmt(steps)+" Steps");
-        rv.setTextViewText(R.id.widget_goal,
-                "Goal: "+fmt(goal)+" • "+pct+"%");
+        rv.setTextViewText(R.id.widget_goal,goal>0
+                ?"Goal: "+fmt(goal)+" • "+pct+"%"
+                :(Prefs.bn(c)?"Goal বসানো হয়নি":"Goal not set"));
         rv.setTextViewText(R.id.widget_distance,"📍 "+Prefs.formatDistance(c,steps));
         rv.setProgressBar(R.id.widget_progress,100,Math.min(100,pct),false);
         Intent i=new Intent(c,MainActivity.class);

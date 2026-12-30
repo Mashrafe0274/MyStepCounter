@@ -16,14 +16,29 @@ public class Prefs {
         String t=sp(c).getString("textsize","normal");
         return "small".equals(t)?0.88f:("large".equals(t)?1.16f:("xlarge".equals(t)?1.30f:1.0f));
     }
-    public static int goal(Context c){ return sp(c).getInt("goal",10000); }
+    /** Suggestion shown only as a hint when prompting for a goal.
+     *  It is never saved or treated as the user's goal. */
+    public static final int SUGGESTED_GOAL=10000;
+    /** True only if the user actually set a goal. Legacy installs that
+     *  stored a "goal" value before the goal_set flag existed count as set
+     *  (their value is kept); a fresh install has no goal. */
+    public static boolean isGoalSet(Context c){
+        SharedPreferences s=sp(c);
+        return s.getInt("goal",0)>0
+                && (s.getBoolean("goal_set",false) || s.contains("goal"));
+    }
+    /** The user's daily goal, or 0 while unset (no pre-filled goal).
+     *  Callers must handle 0: show a prompt, never "Goal 0". */
+    public static int goal(Context c){
+        return isGoalSet(c) ? sp(c).getInt("goal",0) : 0;
+    }
     /** Store a new daily goal AND snapshot it onto today's Db row, so past
      *  days keep the goal that applied then (streak/badges are not rewritten
      *  retroactively). MainActivity should call this instead of
      *  sp().edit().putInt("goal",g) at every goal-change site. */
     public static void setGoal(Context c,int goal){
         if(goal<=0) return;
-        sp(c).edit().putInt("goal",goal).apply();
+        sp(c).edit().putInt("goal",goal).putBoolean("goal_set",true).apply();
         try{ Db.get(c).recordGoal(Db.today(),goal); }catch(Exception ignored){}
     }
 
@@ -81,7 +96,14 @@ public class Prefs {
         if(kg>20f&&kg<300f)
             sp(c).edit().putFloat("weight",kg).putBoolean("weight_set",true).apply();
     }
-    public static String name(Context c){ return sp(c).getString("name","Mashrafe"); }
+    /** The user's own name, empty until they enter it. Nothing personal
+     *  is pre-filled (user rule 2026-12-30); the developer credit name is
+     *  separate and lives only on the Developer Info screen. */
+    public static String name(Context c){
+        String n=sp(c).getString("name","");
+        return n==null?"":n.trim();
+    }
+    public static boolean isNameSet(Context c){ return !name(c).isEmpty(); }
     public static boolean paused(Context c){ return sp(c).getBoolean("paused",false); }
     public static boolean liveNotif(Context c){ return sp(c).getBoolean("livenotif",true); }
     /** stride in metres from height (walking stride ~0.414*height); 0 if height unset */
