@@ -157,12 +157,22 @@ public class MainActivity extends Activity {
     LinearLayout.LayoutParams lpW(){ return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT); }
     void gap(LinearLayout parent,int h){ View v=new View(this); v.setLayoutParams(lp(1,dp(h))); parent.addView(v); }
 
+    boolean animOn(){ return sp().getBoolean("animation_on",true); }
+    int cardAnimIndex=0;
     LinearLayout card(LinearLayout parent){
         LinearLayout c=col();
         c.setBackground(roundBg(CARD,BORDER,20));
         pad(c,15,14,15,14);
         LinearLayout.LayoutParams p=lpW(); p.bottomMargin=dp(11);
         parent.addView(c,p);
+        if(animOn()&&cardAnimIndex<8){
+            int delay=cardAnimIndex*45;
+            c.setAlpha(0f);
+            c.setTranslationY(dp(18));
+            c.animate().alpha(1f).translationY(0f).setStartDelay(delay)
+                    .setDuration(300).start();
+        }
+        cardAnimIndex++;
         return c;
     }
     TextView pill(String s){
@@ -300,9 +310,18 @@ public class MainActivity extends Activity {
     }
     class Ring extends View {
         float pct; String center, sub;
+        float shownPct=0f;
         Ring(float pct,String center,String sub){ super(MainActivity.this);
             this.pct=pct; this.center=center; this.sub=sub;
-            setLayoutParams(lp(dp(108),dp(108))); }
+            setLayoutParams(lp(dp(108),dp(108)));
+            if(animOn()){
+                android.animation.ValueAnimator va=
+                        android.animation.ValueAnimator.ofFloat(0f,pct);
+                va.setDuration(700);
+                va.addUpdateListener(a->{ shownPct=(float)a.getAnimatedValue(); invalidate(); });
+                va.start();
+            }else shownPct=pct;
+        }
         @Override protected void onDraw(Canvas c){
             super.onDraw(c);
             float size=Math.min(getWidth(),getHeight());
@@ -311,7 +330,7 @@ public class MainActivity extends Activity {
             Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(stroke); p.setStrokeCap(Paint.Cap.ROUND);
             p.setColor(BORDER); c.drawArc(r,0,360,false,p);
-            p.setColor(ACCENT); c.drawArc(r,-90,360*Math.min(1f,pct),false,p);
+            p.setColor(ACCENT); c.drawArc(r,-90,360*Math.min(1f,shownPct),false,p);
             Paint tp=new Paint(Paint.ANTI_ALIAS_FLAG);
             tp.setColor(TEXT); tp.setTextAlign(Paint.Align.CENTER);
             tp.setTypeface(Typeface.DEFAULT_BOLD);
@@ -327,6 +346,7 @@ public class MainActivity extends Activity {
 
     // ---------- render root ----------
     void render(){
+        cardAnimIndex=0;
         String appearance=sp().getString("appearance","dark");
         boolean systemDark=(getResources().getConfiguration().uiMode
                 & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
@@ -417,9 +437,23 @@ public class MainActivity extends Activity {
             dim.setBackgroundColor(Color.parseColor("#99000000"));
             dim.setOnClickListener(v->{ drawerOpen=false; render(); });
             frame.addView(dim,new FrameLayout.LayoutParams(-1,-1));
-            frame.addView(drawerPanel());
+            View drawer=drawerPanel();
+            frame.addView(drawer);
             setContentView(frame);
-        }else setContentView(root);
+            if(animOn()){
+                dim.setAlpha(0f);
+                dim.animate().alpha(1f).setDuration(250).start();
+                drawer.setTranslationX(-getResources().getDisplayMetrics().widthPixels*0.84f);
+                drawer.animate().translationX(0f).setDuration(300).start();
+            }
+        }else{
+            setContentView(root);
+            if(animOn()&&splashDone){
+                root.setAlpha(0.4f);
+                root.setTranslationY(dp(14));
+                root.animate().alpha(1f).translationY(0f).setDuration(280).start();
+            }
+        }
     }
 
     View topBar(){
@@ -529,7 +563,7 @@ public class MainActivity extends Activity {
                 "🔍 "+t("খুঁজুন","Search"),"🔔 "+t("নোটিফিকেশন","Notifications"),
                 "📊 "+t("ঘণ্টা অনুযায়ী","Hourly"),"ℹ️ About","👨‍💻 Developer Info"};
         String[] dest={"home","history","records","profile","settings","search","notifs","hourly","about","developer"};
-        new AlertDialog.Builder(this).setTitle("My Step Counter")
+        new AlertDialog.Builder(this,R.style.DialogAnim).setTitle("My Step Counter")
                 .setItems(items,(d,w)->{
                     if(dest[w].equals("home")||dest[w].equals("history")||dest[w].equals("records")
                             ||dest[w].equals("profile")||dest[w].equals("settings")) goRoot(dest[w]);
@@ -567,7 +601,13 @@ public class MainActivity extends Activity {
         TextView i=tv(icon,20,false,active?ACCENT2:MUTED); i.setGravity(Gravity.CENTER);
         TextView t=tv(label,12,active,active?ACCENT2:MUTED); t.setGravity(Gravity.CENTER);
         l.addView(i); l.addView(t);
-        if(active) l.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,999));
+        if(active){
+            l.setBackground(roundBg(Color.parseColor(Prefs.dark(this)?"#0A3D24":"#DCFCE7"),0,999));
+            if(animOn()){
+                l.setScaleX(0.85f); l.setScaleY(0.85f);
+                l.animate().scaleX(1f).scaleY(1f).setDuration(280).start();
+            }
+        }
         pad(l,2,4,2,4);
         l.setOnClickListener(v->onClick.run());
         return l;
@@ -1114,12 +1154,12 @@ public class MainActivity extends Activity {
         et.setSelection(et.getText().length());
         if(numeric) et.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         int p=dp(20); et.setPadding(p,dp(10),p,dp(10));
-        new AlertDialog.Builder(this).setTitle(title).setView(et)
+        new AlertDialog.Builder(this,R.style.DialogAnim).setTitle(title).setView(et)
                 .setPositiveButton(t("সেভ করুন","Save"),(d,w)->cb.done(et.getText().toString().trim()))
                 .setNegativeButton(t("বাতিল","Cancel"),null).show();
     }
     void infoDialog(String title,String body){
-        new AlertDialog.Builder(this).setTitle(title).setMessage(body)
+        new AlertDialog.Builder(this,R.style.DialogAnim).setTitle(title).setMessage(body)
                 .setPositiveButton(t("ঠিক আছে","OK"),null).show();
     }
     LinearLayout settingRow(LinearLayout parent,String icon,String title,String subtitle,String value,Runnable onClick){
@@ -1647,7 +1687,7 @@ public class MainActivity extends Activity {
                     if(fi.dest.equals("quote")){
                         String[] qq=Quotes.QUOTES[Integer.parseInt(fi.param)];
                         String text=bn()?qq[0]:qq[1];
-                        new AlertDialog.Builder(this).setTitle("💬 Daily Quote")
+                        new AlertDialog.Builder(this,R.style.DialogAnim).setTitle("💬 Daily Quote")
                             .setMessage(text)
                             .setPositiveButton(t("Copy করুন","Copy"),(d,w)->{
                                 android.content.ClipboardManager cm=(android.content.ClipboardManager)
@@ -1897,7 +1937,7 @@ public class MainActivity extends Activity {
         pad(list,16,14,16,10);
         list.addView(tv(title,18,true,TEXT));
         gap(list,10);
-        AlertDialog dlg=new AlertDialog.Builder(this).setView(list).create();
+        AlertDialog dlg=new AlertDialog.Builder(this,R.style.DialogAnim).setView(list).create();
         for(int i=0;i<labels.length;i++){
             LinearLayout line=row();
             LinearLayout.LayoutParams lp2=lpW(); lp2.bottomMargin=dp(6);
@@ -2033,6 +2073,12 @@ public class MainActivity extends Activity {
                 showPicker("Font",fontLabels,fontSelF,idx->{
                     sp().edit().putString("font",fontKeys[idx]).apply(); render();
                 }));
+            toggleRow(ds,"🎞️","Animation",
+                t("Screen বদলালে মসৃণ Animation হবে। বন্ধ করলে সব সঙ্গে সঙ্গে আসবে।",
+                  "Smooth transitions between screens. Off = instant."),
+                animOn(),()->{
+                    sp().edit().putBoolean("animation_on",!animOn()).apply(); render();
+                });
         }
 
         // Counting
@@ -2156,7 +2202,7 @@ public class MainActivity extends Activity {
     }
     void stayDialog(){
         boolean stay=sp().getBoolean("stay_current",false);
-        new AlertDialog.Builder(this).setTitle("Stay")
+        new AlertDialog.Builder(this,R.style.DialogAnim).setTitle("Stay")
             .setMessage(t("বর্তমান version-এই থাকতে চাইলে Update-এর খবর আর দেখাবে না। পরে যেকোনো সময় \"Check For Updates\" চেপে নিজে চেক করতে পারবেন।",
                     "Staying on the current version turns off update alerts. You can still check manually any time."))
             .setPositiveButton(stay?t("Update-এর খবর চালু করুন","Turn update alerts on")
@@ -2179,7 +2225,7 @@ public class MainActivity extends Activity {
             }else if(UpdateChecker.isNewer(tag)){
                 Db.get(this).addNotif(t("🔄 নতুন Update আছে","🔄 Update available"),
                         t("Version "+tag+" এসেছে।","Version "+tag+" is available."));
-                new AlertDialog.Builder(this).setTitle(t("নতুন Update আছে!","Update available!"))
+                new AlertDialog.Builder(this,R.style.DialogAnim).setTitle(t("নতুন Update আছে!","Update available!"))
                     .setMessage(t("Version "+tag+" এসেছে। এখন ডাউনলোড করবেন?","Version "+tag+" is available. Download now?"))
                     .setPositiveButton(t("ডাউনলোড করুন","Download"),(d,w)->{
                         try{ startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))); }catch(Exception ignored){}
@@ -2334,7 +2380,7 @@ public class MainActivity extends Activity {
                 +"\n"+t("Run/Walk: ","Runs/walks: ")+(sessions==null?0:sessions.length())
                 +"\n\n"+t("ফিরিয়ে আনলে Backup-এর তথ্য যোগ হবে; একই দিনে বেশি Steps-টাই থাকবে।",
                         "Restoring merges data; for the same day the higher step count is kept.");
-            new AlertDialog.Builder(this)
+            new AlertDialog.Builder(this,R.style.DialogAnim)
                 .setTitle(t("Backup ফিরিয়ে আনবেন?","Restore this backup?"))
                 .setMessage(msg)
                 .setPositiveButton(t("হ্যাঁ, ফিরিয়ে আনুন","Yes, restore"),(d,w)->applyRestore(root))
@@ -2966,7 +3012,7 @@ public class MainActivity extends Activity {
         // effort rating dialog
         final long sessionId=id;
         String[] efforts={"1 😌","2","3","4","5 🙂","6","7","8 😤","9","10 🥵"};
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this,R.style.DialogAnim)
             .setTitle(t("✅ সেভ হয়েছে! কতটা কষ্ট হলো? (Effort)","✅ Saved! How hard was it? (Effort)"))
             .setMessage(fmtDuration(dur)+" • "+Prefs.formatDistanceM(this,distM)
                     +" • Pace "+fmtPace(distM,dur))
@@ -3799,7 +3845,7 @@ public class MainActivity extends Activity {
         items.add(t("📷 ছবি যোগ করুন","📷 Attach photo"));
         items.add(t("✏️ ঠিক করুন (সময়/দূরত্ব)","✏️ Fix time/distance"));
         items.add(t("🗑️ মুছে ফেলুন","🗑️ Delete"));
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this,R.style.DialogAnim)
             .setTitle(new SimpleDateFormat("d MMM yyyy, h:mm a",Locale.ENGLISH).format(new Date(ss.ts))
                     +" • "+Prefs.formatDistanceM(this,ss.distanceM))
             .setItems(items.toArray(new String[0]),(d,w)->{
@@ -3812,7 +3858,7 @@ public class MainActivity extends Activity {
                     });
                 else if(chosen.contains("Effort")){
                     String[] efforts={"1 😌","2","3","4","5 🙂","6","7","8 😤","9","10 🥵"};
-                    new AlertDialog.Builder(this)
+                    new AlertDialog.Builder(this,R.style.DialogAnim)
                         .setTitle(t("কতটা কষ্ট হলো?","How hard was it?"))
                         .setItems(efforts,(d2,w2)->{
                             Db.get(this).updateSession(ss.id,null,w2+1,null,null,0); render();
@@ -3841,7 +3887,7 @@ public class MainActivity extends Activity {
                     });
                 }
                 else if(chosen.contains("মুছে")||chosen.contains("Delete")){
-                    new AlertDialog.Builder(this)
+                    new AlertDialog.Builder(this,R.style.DialogAnim)
                         .setTitle(t("মুছে ফেলবেন?","Delete this?"))
                         .setMessage(t("এই Run-এর তথ্য আর ফিরে পাওয়া যাবে না।","This cannot be undone."))
                         .setPositiveButton(t("মুছে ফেলুন","Delete"),(d2,w2)->{
