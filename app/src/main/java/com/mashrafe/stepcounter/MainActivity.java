@@ -88,6 +88,33 @@ public class MainActivity extends Activity {
     android.graphics.Bitmap cachedAvatarBmp=null, cachedDevBmp=null;
     View rootView=null, drawerOverlay=null;
     String lastHomeSig="";
+    // One persistent host is the activity content view for the whole
+    // session; screens swap INSIDE it in a single frame. Calling
+    // setContentView() on every navigation dropped the old hierarchy
+    // before the new one drew, flashing the near-black window
+    // background (user bug 2026-12-30: black screen on button tap).
+    FrameLayout contentHost=null;
+    View splashOverlay=null; // splash kept on top while it fades out
+    void setScreenView(View v){
+        if(contentHost==null){
+            contentHost=new FrameLayout(this);
+            contentHost.setBackgroundColor(BG);
+            setContentView(contentHost);
+        }
+        contentHost.setBackgroundColor(BG);
+        if(v.getParent() instanceof ViewGroup)
+            ((ViewGroup)v.getParent()).removeView(v);
+        contentHost.removeAllViews();
+        contentHost.addView(v,new FrameLayout.LayoutParams(-1,-1));
+        if(splashOverlay!=null&&splashOverlay!=v){
+            View ov=splashOverlay; splashOverlay=null;
+            if(ov.getParent() instanceof ViewGroup)
+                ((ViewGroup)ov.getParent()).removeView(ov);
+            contentHost.addView(ov,new FrameLayout.LayoutParams(-1,-1));
+            ov.animate().alpha(0f).translationY(-dp(24)).setDuration(300)
+                .withEndAction(()->contentHost.removeView(ov)).start();
+        }
+    }
     int dialogStyle(){ return themeDark?R.style.DialogAnim:R.style.DialogAnimLight; }
     int iconBg(){ return Color.parseColor(themeDark?"#0A3D24":"#DCFCE7"); }
 
@@ -198,6 +225,11 @@ public class MainActivity extends Activity {
             @Override public void run(){
                 if(!resumed){ refreshChain=false; return; }
                 tickActiveSessions();
+                // Never render over the Welcome splash: screen defaults to
+                // "home", so the 1s tick used to replace the splash after
+                // ~1s — the progress line never got to fill (user bug
+                // 2026-12-30). The splash owns the screen for its 5s.
+                if(!splashDone){ handler.postDelayed(this,1000); return; }
                 // Performance: do NOT rebuild the whole screen every
                 // second (that blocked taps). Home re-renders only when
                 // steps/pause/goal/minute actually change; session
@@ -485,11 +517,13 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams p=lpW(); p.bottomMargin=dp(11);
         parent.addView(c,p);
         if(animOn()&&animatingNow&&cardAnimIndex<6){
-            int delay=cardAnimIndex*25;
-            c.setAlpha(0f);
-            c.setTranslationY(dp(10));
-            c.animate().alpha(1f).translationY(0f).setStartDelay(delay)
-                    .setDuration(200).start();
+            // Slide only — never alpha 0. Cards starting invisible over
+            // the near-black background looked like a black-screen flash
+            // on every button tap (user bug 2026-12-30).
+            int delay=cardAnimIndex*18;
+            c.setTranslationY(dp(8));
+            c.animate().translationY(0f).setStartDelay(delay)
+                    .setDuration(170).start();
         }
         cardAnimIndex++;
         return c;
@@ -843,6 +877,9 @@ public class MainActivity extends Activity {
         // Status/navigation bars match the chosen theme (Light included).
         try{
             android.view.Window win=getWindow();
+            // Window background follows the theme, so any uncovered
+            // frame is the app colour — never a black flash.
+            win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
             win.setStatusBarColor(BG);
             win.setNavigationBarColor(BG);
             int flags=win.getDecorView().getSystemUiVisibility();
@@ -952,14 +989,14 @@ public class MainActivity extends Activity {
             View drawer=drawerPanel();
             frame.addView(drawer);
             drawerOverlay=frame;
-            setContentView(frame);
+            setScreenView(frame);
             if(animOn()&&animatingNow){
                 drawer.setTranslationX(-getResources().getDisplayMetrics().widthPixels*0.84f);
                 drawer.animate().translationX(0f).setDuration(260).start();
             }
         }else{
             drawerOverlay=null;
-            setContentView(root);
+            setScreenView(root);
         }
         currentSv=sv; currentKey=key;
         if(restoreY>0){
@@ -1105,7 +1142,7 @@ public class MainActivity extends Activity {
         View drawer=drawerPanel();
         frame.addView(drawer);
         drawerOverlay=frame;
-        setContentView(frame);
+        setScreenView(frame);
         if(animOn()){
             drawer.setTranslationX(-getResources().getDisplayMetrics().widthPixels*0.84f);
             drawer.animate().translationX(0f).setDuration(220).start();
@@ -1117,7 +1154,7 @@ public class MainActivity extends Activity {
         if(rootView!=null){
             if(rootView.getParent() instanceof ViewGroup)
                 ((ViewGroup)rootView.getParent()).removeView(rootView);
-            setContentView(rootView);
+            setScreenView(rootView);
         }else render();
     }
     void showMenu(){
@@ -5585,11 +5622,13 @@ public class MainActivity extends Activity {
         line.setBackground(roundBg(ACCENT,0,999));
         track.addView(line);
         root.addView(track);
-        // progress line fills over exactly 5 seconds
+        // Progress line fills over exactly 5 seconds, driven by ONE
+        // animator that also ends the splash — no separate timer that
+        // can fire before the line is full. Started on the first frame
+        // actually drawn, so startup/layout time never eats into it.
         line.setPivotX(0f);
-        line.setScaleX(0.02f);
-        line.animate().scaleX(1f).setDuration(5000)
-                .setInterpolator(new android.view.animation.LinearInterpolator()).start();
+        line.setScaleX(0f);
+        splashLine=line;
         // bottom credits
         LinearLayout bottom=col();
         LinearLayout.LayoutParams bp=lpW(); bp.topMargin=dp(90);
@@ -5605,21 +5644,36 @@ public class MainActivity extends Activity {
         root.setOnClickListener(v->finishSplash());
         splashRoot=root;
         splashLogo=logoWrap;
-        setContentView(root);
-        handler.postDelayed(splashTimeout,5000);
+        setScreenView(root);
+        root.post(()->{
+            if(splashDone||splashLine==null) return;
+            splashAnim=android.animation.ValueAnimator.ofFloat(0f,1f);
+            splashAnim.setDuration(5000);
+            splashAnim.setInterpolator(
+                new android.view.animation.LinearInterpolator());
+            splashAnim.addUpdateListener(a->
+                splashLine.setScaleX((Float)a.getAnimatedValue()));
+            splashAnim.addListener(new android.animation.AnimatorListenerAdapter(){
+                @Override public void onAnimationEnd(android.animation.Animator a){
+                    if(splashLine!=null) splashLine.setScaleX(1f); // fully full first
+                    finishSplash();
+                }
+            });
+            splashAnim.start();
+        });
     }
+    android.animation.ValueAnimator splashAnim=null;
+    View splashLine=null;
     void finishSplash(){
         if(splashDone) return;
         splashDone=true;
         handler.removeCallbacks(splashTimeout);
-        // transition: logo scales up slightly, splash fades/slides out
-        if(splashRoot!=null){
-            if(splashLogo!=null) splashLogo.animate().scaleX(1.15f).scaleY(1.15f)
-                    .setDuration(320).start();
-            splashRoot.animate().alpha(0f).translationY(-dp(24)).setDuration(340)
-                    .withEndAction(this::afterSplash).start();
-            return;
-        }
+        if(splashAnim!=null){ splashAnim.removeAllListeners(); splashAnim.cancel(); splashAnim=null; }
+        // Render the next screen UNDER the splash and fade the splash
+        // out over it (see setScreenView) — no black gap between them.
+        splashOverlay=splashRoot;
+        if(splashLogo!=null) splashLogo.animate().scaleX(1.15f).scaleY(1.15f)
+                .setDuration(300).start();
         afterSplash();
     }
     void afterSplash(){
