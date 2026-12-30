@@ -12,6 +12,7 @@ public class BootReceiver extends BroadcastReceiver {
             Prefs.sp(c).edit().putLong("last_raw",-1).apply();
             try{ StepService.start(c); }catch(Exception ignored){}
             StepWidget.updateAll(c);
+            Reminders.scheduleAll(c);
         }
     }
 }

@@ -74,6 +74,8 @@
             </intent-filter>
         </receiver>
 
+        <receiver android:name=".Reminders" android:exported="false"/>
+
         <receiver android:name=".StepWidget" android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>

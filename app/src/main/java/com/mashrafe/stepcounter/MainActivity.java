@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
     String screen="home", param="";
     final ArrayList<String[]> stack=new ArrayList<>();
     String histTab="7";
-    boolean expandPrivacy=false, expandAbout=false, expandDesign=false;
+    boolean expandPrivacy=false, expandAbout=false, expandDesign=false, drawerOpen=false;
     String searchQuery="";
     final Handler handler=new Handler(Looper.getMainLooper());
     boolean resumed=false;
@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         requestPerms();
         try{ StepService.start(this); }catch(Exception ignored){}
+        Reminders.scheduleAll(this);
         maybeAutoUpdateCheck();
         render();
     }
@@ -121,6 +122,7 @@ public class MainActivity extends Activity {
     }
     void goRoot(String s){ stack.clear(); screen=s; param=""; render(); }
     @Override public void onBackPressed(){
+        if(drawerOpen){ drawerOpen=false; render(); return; }
         if(!stack.isEmpty()){
             String[] prev=stack.remove(stack.size()-1);
             screen=prev[0]; param=prev[1]; render();
@@ -379,9 +381,22 @@ public class MainActivity extends Activity {
             case "privacy": screenPrivacy(content); break;
             case "developer": screenDeveloper(content); break;
             case "about": screenAbout(content); break;
+            case "daycount": screenDayCount(content); break;
+            case "reminders": screenReminders(content); break;
+            case "permissions": screenPermissions(content); break;
+            case "help": screenHelp(content); break;
             default: screenHome(content);
         }
-        setContentView(root);
+        if(drawerOpen){
+            FrameLayout frame=new FrameLayout(this);
+            frame.addView(root);
+            View dim=new View(this);
+            dim.setBackgroundColor(Color.parseColor("#99000000"));
+            dim.setOnClickListener(v->{ drawerOpen=false; render(); });
+            frame.addView(dim,new FrameLayout.LayoutParams(-1,-1));
+            frame.addView(drawerPanel());
+            setContentView(frame);
+        }else setContentView(root);
     }
 
     View topBar(){
@@ -390,9 +405,11 @@ public class MainActivity extends Activity {
         boolean isSettings=screen.equals("settings")||screen.equals("developer")||screen.equals("privacy");
         boolean isHome=screen.equals("home");
         if(isHome){
+            bar.addView(iconBtn("☰",0,()->{ drawerOpen=true; render(); }));
+            gapH(bar,6);
             ImageView logo=new ImageView(this);
             logo.setImageResource(R.drawable.ic_logo);
-            logo.setLayoutParams(lp(dp(44),dp(44)));
+            logo.setLayoutParams(lp(dp(40),dp(40)));
             logo.setBackground(roundBg(CARD,BORDER,14));
             pad(logo,4,4,4,4);
             logo.setOnClickListener(v->go("about"));
@@ -414,7 +431,7 @@ public class MainActivity extends Activity {
             av.setOnClickListener(v->go("profile"));
             bar.addView(av);
         }else{
-            bar.addView(iconBtn("☰",0,this::showMenu));
+            bar.addView(iconBtn("☰",0,()->{ drawerOpen=true; render(); }));
             gapH(bar,6);
             if(!stack.isEmpty()){
                 bar.addView(iconBtn("←",0,this::onBackPressed));
@@ -451,6 +468,10 @@ public class MainActivity extends Activity {
             case "privacy": return "Privacy Policy";
             case "developer": return "Developer Info";
             case "about": return "About";
+            case "daycount": return "My Step Day Count";
+            case "reminders": return "Reminders";
+            case "permissions": return "Permissions";
+            case "help": return "Help";
             default: return "My Step Counter";
         }
     }
@@ -462,6 +483,10 @@ public class MainActivity extends Activity {
             case "records": return t("সেরা দিন, Streak আর Badge","Best day, streak & badges");
             case "profile": return t("আপনার তথ্য","Your details");
             case "privacy": return t("আপনার তথ্য কোথায় থাকে","Where your data stays");
+            case "daycount": return t("মোট সক্রিয় দিন ও Streak","Total active days & streak");
+            case "reminders": return t("হাঁটা ও Goal-এর Reminder","Walk & goal reminders");
+            case "permissions": return t("কোন অনুমতি কেন লাগে","Why each permission is needed");
+            case "help": return t("কীভাবে কাজ করে, সাধারণ প্রশ্ন","How it works, FAQ");
             default: return t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy");
         }
     }
@@ -1124,6 +1149,14 @@ public class MainActivity extends Activity {
              "notification নোটিফিকেশন খবর alert","notifs",""},
             {"screen","📊",t("ঘণ্টা অনুযায়ী Steps","Hourly Steps"),t("আজ কোন ঘণ্টায় কত Steps","Steps by hour today"),
              "hourly ঘণ্টা hour আজকের","hourly",Db.today()},
+            {"screen","👣","My Step Day Count",t("মোট সক্রিয় দিন","Total active days"),
+             "day count মোট সক্রিয় দিন active days journey যাত্রা","daycount",""},
+            {"screen","⏰","Reminders",t("হাঁটা ও Goal Reminder","Walk & goal reminders"),
+             "reminder রিমাইন্ডার মনে করিয়ে alarm সময়","reminders",""},
+            {"screen","🔐","Permissions",t("অনুমতির অবস্থা","Permission status"),
+             "permission অনুমতি battery ব্যাটারি autostart","permissions",""},
+            {"screen","❓","Help",t("কীভাবে কাজ করে","How it works"),
+             "help সাহায্য faq প্রশ্ন how কাজ","help",""},
             {"settings","🌐","Language",t("ভাষা বেছে নিন","Choose language"),
              "language ভাষা বাংলা bangla english ইংরেজি","settings",""},
             {"settings","🎨","Appearance",t("Dark / Mid / Light / System","Dark / Mid / Light / System"),
@@ -1920,4 +1953,293 @@ public class MainActivity extends Activity {
             }
         }
     }
+
+    // ---------- MENU DRAWER ----------
+    View drawerPanel(){
+        int width=(int)(getResources().getDisplayMetrics().widthPixels*0.84f);
+        ScrollView sv=new ScrollView(this);
+        FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(width,-1,Gravity.START);
+        sv.setLayoutParams(fp);
+        sv.setBackground(roundBg(BG,BORDER,0));
+        LinearLayout panel=col();
+        pad(panel,16,16,16,20);
+        sv.addView(panel);
+
+        LinearLayout head=row();
+        head.addView(iconBtn("←",0,()->{ drawerOpen=false; render(); }));
+        gapH(head,10);
+        LinearLayout titles=col();
+        titles.addView(tv("Menu",19,true,TEXT));
+        titles.addView(tv(t("সবকিছু সহজে","Everything, easily"),12,false,MUTED));
+        titles.addView(tv("🔥 Streak: "+Db.get(this).streak(Prefs.goal(this))+t(" দিন"," days"),12,true,ACCENT2));
+        head.addView(titles,new LinearLayout.LayoutParams(0,-2,1f));
+        ImageView logo=new ImageView(this);
+        logo.setImageResource(R.drawable.ic_logo);
+        logo.setLayoutParams(lp(dp(54),dp(54)));
+        logo.setBackground(roundBg(CARD,ACCENT,999));
+        pad(logo,7,7,7,7);
+        head.addView(logo);
+        panel.addView(head);
+        gap(panel,14);
+
+        // search box wired to in-app search
+        LinearLayout searchRow=row();
+        EditText et=new EditText(this);
+        et.setHint(t("সুবিধা খুঁজো... যেমন History","Search features... e.g. History"));
+        et.setTextColor(TEXT); et.setHintTextColor(MUTED);
+        et.setBackground(roundBg(CARD,BORDER,999));
+        pad(et,14,9,14,9);
+        et.setSingleLine(true);
+        searchRow.addView(et,new LinearLayout.LayoutParams(0,-2,1f));
+        gapH(searchRow,8);
+        Button goBtn=btn("🔍",true);
+        goBtn.setOnClickListener(v->{
+            searchQuery=et.getText().toString().trim();
+            saveRecentSearch(searchQuery);
+            drawerOpen=false;
+            go("search");
+        });
+        searchRow.addView(goBtn);
+        panel.addView(searchRow);
+        gap(panel,14);
+
+        String[][] items={
+            {"🏠","Home",t("আজকের Steps","Today's steps"),"home","#22C55E"},
+            {"⭐","Highlights",t("Records ও Badge","Records & badges"),"records","#F59E0B"},
+            {"📅","History",t("আগের দিনের হিসাব","Past days"),"history","#0EA5E9"},
+            {"👤","Profile",t("আপনার তথ্য","Your details"),"profile","#8B5CF6"},
+            {"👣","My Step Day Count",t("মোট সক্রিয় দিন","Total active days"),"daycount","#14B8A6"},
+            {"⏰","Reminders",t("হাঁটা ও Goal Reminder","Walk & goal reminders"),"reminders","#F97316"},
+            {"⚙️","Settings",t("সব অপশন","All options"),"settings","#64748B"},
+            {"🔐","Permissions",t("অনুমতির অবস্থা","Permission status"),"permissions","#EC4899"},
+            {"❓","Help",t("কীভাবে কাজ করে","How it works"),"help","#06B6D4"},
+        };
+        for(String[] it:items){
+            LinearLayout line=row();
+            LinearLayout.LayoutParams lp2=lpW(); lp2.bottomMargin=dp(8);
+            line.setLayoutParams(lp2);
+            line.setBackground(roundBg(CARD,BORDER,16));
+            pad(line,12,10,12,10);
+            TextView ic=tv(it[0],17,false,TEXT);
+            ic.setGravity(Gravity.CENTER);
+            ic.setLayoutParams(lp(dp(42),dp(42)));
+            ic.setBackground(roundBg(Color.parseColor(it[4]),0,12));
+            line.addView(ic);
+            gapH(line,12);
+            LinearLayout mid=col();
+            mid.addView(tv(it[1],14.5f,true,TEXT));
+            mid.addView(tv(it[2],11.5f,false,MUTED));
+            line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
+            line.addView(tv("›",20,false,MUTED));
+            final String dest=it[3];
+            line.setOnClickListener(v->{
+                drawerOpen=false;
+                if(dest.equals("home")||dest.equals("history")||dest.equals("records")
+                        ||dest.equals("profile")||dest.equals("settings")) goRoot(dest);
+                else go(dest);
+            });
+            panel.addView(line);
+        }
+        gap(panel,8);
+        TextView foot=tv("My Step Counter v1.0 • "+t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy"),11,false,MUTED);
+        foot.setGravity(Gravity.CENTER);
+        panel.addView(foot);
+        return sv;
+    }
+
+    // ---------- MY STEP DAY COUNT ----------
+    void screenDayCount(LinearLayout root){
+        Db db=Db.get(this); int goal=Prefs.goal(this);
+        List<Db.Day> all=db.allDaysDesc();
+        int activeDays=0, goalDays=0;
+        String firstDay=null;
+        for(Db.Day d:all){
+            if(d.steps>0){ activeDays++; firstDay=d.date; }
+            if(d.steps>=goal) goalDays++;
+        }
+        LinearLayout c=card(root);
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        gap(c,6);
+        TextView big=tv(bnNum(String.valueOf(activeDays)),44,true,ACCENT2);
+        big.setGravity(Gravity.CENTER);
+        c.addView(big);
+        TextView lab=tv(t("মোট সক্রিয় দিন","Total active days"),14,true,TEXT);
+        lab.setGravity(Gravity.CENTER);
+        c.addView(lab);
+        gap(c,6);
+        String[][] rows={
+            {"🔥 "+t("বর্তমান Streak","Current Streak"),bnNum(String.valueOf(db.streak(goal)))+t(" দিন"," days")},
+            {"📅 "+t("সেরা Streak","Best Streak"),bnNum(String.valueOf(db.bestStreak(goal)))+t(" দিন"," days")},
+            {"🎯 "+t("Goal পূরণের দিন","Goal days"),bnNum(String.valueOf(goalDays))+t(" দিন"," days")},
+            {"👣 "+t("সব মিলিয়ে মোট Steps","All-time steps"),fmtInt(db.totalSteps())},
+            {"📊 "+t("প্রতিদিনের গড়","Daily average"),
+                activeDays>0?fmtInt(db.totalSteps()/activeDays)+" Steps":"—"},
+        };
+        for(String[] r:rows){
+            LinearLayout line=row();
+            LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(9);
+            line.setLayoutParams(p);
+            line.addView(tv(r[0],13,false,MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+            line.addView(tv(r[1],14,true,TEXT));
+            c.addView(line);
+        }
+        if(firstDay!=null){
+            gap(c,10);
+            c.addView(tv(t("যাত্রা শুরু: ","Journey started: ")+dateLabel(firstDay),12.5f,false,MUTED));
+        }
+        Button rec=btn(t("🏆 Records ও Badge দেখুন","🏆 View Records & Badges"),false);
+        rec.setOnClickListener(v->go("records"));
+        root.addView(rec,lpW());
+    }
+
+    // ---------- REMINDERS ----------
+    String timeLabel(int h,int m){
+        int hh=h%12; if(hh==0) hh=12;
+        String s=String.format(Locale.US,"%d:%02d %s",hh,m,h<12?"AM":"PM");
+        return bn()?bnNum(s):s;
+    }
+    void pickTime(String title,int curH,int curM,java.util.function.BiConsumer<Integer,Integer> cb){
+        new android.app.TimePickerDialog(this,(view,h,m)->cb.accept(h,m),curH,curM,false).show();
+    }
+    void screenReminders(LinearLayout root){
+        LinearLayout c=card(root);
+        c.addView(tv("Reminders",15.5f,true,TEXT));
+        gap(c,4);
+        c.addView(tv(t("Reminder ফোনেই আসবে, internet লাগবে না।","Reminders arrive on your phone, no internet needed."),12,false,MUTED));
+        boolean walkOn=sp().getBoolean("rem_walk_on",false);
+        int wh=sp().getInt("rem_walk_h",7), wm=sp().getInt("rem_walk_m",0);
+        toggleRow(c,"👣",t("হাঁটার Reminder","Walk Reminder"),
+            t("প্রতিদিন নির্দিষ্ট সময়ে হাঁটতে মনে করিয়ে দেবে।","A daily nudge to go for a walk."),
+            walkOn,()->{
+                sp().edit().putBoolean("rem_walk_on",!walkOn).apply();
+                Reminders.scheduleAll(this); render();
+            });
+        settingRow(c,"🕐",t("হাঁটার সময়","Walk time"),"",timeLabel(wh,wm),()->
+            pickTime("Walk",wh,wm,(h,m)->{
+                sp().edit().putInt("rem_walk_h",h).putInt("rem_walk_m",m)
+                        .putBoolean("rem_walk_on",true).apply();
+                Reminders.scheduleAll(this); render();
+            }));
+        boolean goalOn=sp().getBoolean("rem_goal_on",true);
+        int gh=sp().getInt("rem_goal_h",20), gm=sp().getInt("rem_goal_m",0);
+        toggleRow(c,"🎯",t("Goal Reminder","Goal Reminder"),
+            t("Goal বাকি থাকলে সন্ধ্যায় মনে করিয়ে দেবে। পূরণ হয়ে গেলে আসবে না।",
+              "An evening nudge if your goal is not met yet. Silent if already done."),
+            goalOn,()->{
+                sp().edit().putBoolean("rem_goal_on",!goalOn).apply();
+                Reminders.scheduleAll(this); render();
+            });
+        settingRow(c,"🕐",t("Goal Reminder-এর সময়","Goal reminder time"),"",timeLabel(gh,gm),()->
+            pickTime("Goal",gh,gm,(h,m)->{
+                sp().edit().putInt("rem_goal_h",h).putInt("rem_goal_m",m)
+                        .putBoolean("rem_goal_on",true).apply();
+                Reminders.scheduleAll(this); render();
+            }));
+        LinearLayout note=card(root);
+        note.addView(tv(t("ℹ️ কিছু ফোনে Reminder ঠিক সময়ে আসতে Battery restriction বন্ধ রাখা লাগতে পারে।",
+                "ℹ️ On some phones, reminders need battery restriction off to arrive on time."),12,false,MUTED));
+        gap(note,8);
+        Button batt=btn(t("Battery Settings খুলুন","Open Battery Settings"),false);
+        batt.setOnClickListener(v->{
+            try{
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:"+getPackageName())));
+            }catch(Exception e){
+                try{ startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+                catch(Exception ignored){}
+            }
+        });
+        note.addView(batt,lpW());
+    }
+
+    // ---------- PERMISSIONS ----------
+    void screenPermissions(LinearLayout root){
+        LinearLayout c=card(root);
+        c.addView(tv("Permissions",15.5f,true,TEXT));
+        gap(c,6);
+        boolean actOk=Build.VERSION.SDK_INT<29
+                ||checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION)==PackageManager.PERMISSION_GRANTED;
+        boolean notifOk=Build.VERSION.SDK_INT<33
+                ||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED;
+        android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+        boolean battOk=pm!=null&&pm.isIgnoringBatteryOptimizations(getPackageName());
+        permRow(c,"👣","Physical Activity",
+            t("Step গোনার জন্য জরুরি।","Essential for counting steps."),actOk,()->
+            requestPermissions(new String[]{Manifest.permission.ACTIVITY_RECOGNITION},7));
+        permRow(c,"🔔","Notifications",
+            t("Goal, Reminder আর Live Steps-এর জন্য।","For goal, reminders and live steps."),notifOk,()->
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},7));
+        permRow(c,"🔋",t("Battery Restriction বন্ধ","Battery Restriction Off"),
+            t("ফোন যাতে background-এ গোনা বন্ধ না করে।","Stops the phone killing background counting."),battOk,()->{
+                try{
+                    startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:"+getPackageName())));
+                }catch(Exception ignored){}
+            });
+        permRow(c,"🌐","Internet",
+            t("শুধু Update চেকের জন্য। Step গোনায় লাগে না।","Update check only. Not needed for counting."),true,null);
+        gap(c,8);
+        Button appSettings=btn(t("⚙️ System App Settings খুলুন","⚙️ Open System App Settings"),false);
+        appSettings.setOnClickListener(v->{
+            try{
+                Intent i=new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:"+getPackageName()));
+                startActivity(i);
+            }catch(Exception ignored){}
+        });
+        c.addView(appSettings,lpW());
+    }
+    void permRow(LinearLayout parent,String icon,String title,String sub,boolean ok,Runnable fix){
+        LinearLayout line=row();
+        LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(6); p.bottomMargin=dp(6);
+        line.setLayoutParams(p);
+        line.addView(tv(icon,17,false,TEXT));
+        gapH(line,10);
+        LinearLayout mid=col();
+        mid.addView(tv(title,14,true,TEXT));
+        mid.addView(tv(sub,11.5f,false,MUTED));
+        mid.addView(tv(ok?t("✅ চালু আছে","✅ Granted"):t("❌ বন্ধ আছে","❌ Not granted"),
+                11.5f,true,ok?ACCENT2:Color.parseColor("#F87171")));
+        line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
+        if(!ok&&fix!=null){
+            Button b=btn(t("চালু করুন","Allow"),true);
+            b.setOnClickListener(v->fix.run());
+            line.addView(b);
+        }
+        parent.addView(line);
+    }
+
+    // ---------- HELP ----------
+    void screenHelp(LinearLayout root){
+        String[][] faqs={
+            {t("Step কীভাবে গোনা হয়?","How are steps counted?"),
+             t("ফোনের নিজের Hardware Step Sensor দিয়ে — এটাই সবচেয়ে সঠিক ও ব্যাটারি-সাশ্রয়ী উপায়। অ্যাপ বন্ধ থাকলেও, ফোন restart হলেও গোনা চলতে থাকে। ফোনে এই sensor না থাকলে Accelerometer দিয়ে গোনা হয়। কোনটা চলছে Settings > Sensor-এ দেখা যাবে।",
+               "With the phone's own hardware step sensor — the most accurate, battery-friendly way. Counting continues with the app closed and after restart. Without that sensor, the accelerometer is used. See Settings > Sensor.")},
+            {t("Step কম-বেশি হলে কী করব?","What if steps look wrong?"),
+             t("কোনো অ্যাপই ১০০% নিখুঁত নয়। ফোন পকেটে রাখলে হিসাব সবচেয়ে ভালো হয়। গাড়ি/রিকশায় থাকলে Pause করে রাখুন। Height ঠিক থাকলে Distance আরও সঠিক হবে।",
+               "No app is 100% exact. Pocket carry works best. Pause while travelling. Correct height improves distance.")},
+            {t("অ্যাপ বন্ধ থাকলে কি গোনা বন্ধ হয়ে যাবে?","Does counting stop when the app is closed?"),
+             t("না, background-এ গোনা চলতে থাকে। তবে কিছু ফোন battery বাঁচাতে অ্যাপ বন্ধ করে দেয়। সেক্ষেত্রে এই অ্যাপের Battery restriction বন্ধ রাখুন ও Autostart চালু রাখুন (Menu > Reminders বা Permissions থেকে Settings খুলতে পারবেন)।",
+               "No, counting runs in the background. Some phones kill apps to save battery — allow background running and Autostart for this app (see Menu > Permissions).")},
+            {t("আমার তথ্য কোথায় থাকে?","Where is my data?"),
+             t("সব তথ্য শুধু আপনার ফোনেই থাকে। কোনো account, বিজ্ঞাপন বা tracking নেই। Internet শুধু Update চেকের জন্য। ফোন বদলানোর আগে Settings থেকে Backup নিয়ে রাখুন।",
+               "All data stays only on your phone. No account, ads or tracking. Internet is only for update checks. Take a Backup before changing phones.")},
+            {t("Widget কীভাবে যোগ করব?","How do I add the widget?"),
+             t("Home screen-এ খালি জায়গায় চেপে ধরে Widgets বেছে নিন, তারপর \"My Step Counter\" Widget যোগ করুন।",
+               "Long-press the home screen, choose Widgets, then add the \"My Step Counter\" widget.")},
+            {t("Goal, Reminder, ভাষা কীভাবে বদলাব?","How do I change goal, reminders, language?"),
+             t("Daily Goal: Profile বা Settings থেকে। Reminder: Menu > Reminders। ভাষা ও Theme: Settings > Language / Appearance।",
+               "Daily Goal: Profile or Settings. Reminders: Menu > Reminders. Language and theme: Settings.")},
+        };
+        for(String[] f:faqs){
+            LinearLayout c=card(root);
+            c.addView(tv("❓ "+f[0],14,true,TEXT));
+            gap(c,5);
+            c.addView(tv(f[1],12.5f,false,MUTED));
+        }
+        Button dev=btn("👨‍💻 Developer Info",false);
+        dev.setOnClickListener(v->go("developer"));
+        root.addView(dev,lpW());
+    }
+
 }
