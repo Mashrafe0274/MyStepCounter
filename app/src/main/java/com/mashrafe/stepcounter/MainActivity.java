@@ -377,6 +377,7 @@ public class MainActivity extends Activity {
         switch(screen){
             case "history": screenHistory(content); break;
             case "records": screenRecords(content); break;
+            case "highlights": screenHighlights(content); break;
             case "profile": screenProfile(content); break;
             case "settings": screenSettings(content); break;
             case "search": screenSearch(content); break;
@@ -451,6 +452,8 @@ public class MainActivity extends Activity {
             names.addView(tv(screenTitle(),20,true,TEXT));
             names.addView(tv(screenSubtitle(),13,false,MUTED));
             bar.addView(names,np);
+            bar.addView(iconBtn("👑",0,()->go("records")));
+            gapH(bar,6);
             View av=avatarView(40);
             av.setOnClickListener(v->go("profile"));
             bar.addView(av);
@@ -461,7 +464,8 @@ public class MainActivity extends Activity {
     String screenTitle(){
         switch(screen){
             case "history": return "History";
-            case "records": return "Records";
+            case "records": return t("আমার অর্জন","My Achievements");
+            case "highlights": return "Highlights";
             case "profile": return "Profile";
             case "settings": return "Settings";
             case "search": return t("খুঁজুন","Search");
@@ -487,7 +491,8 @@ public class MainActivity extends Activity {
             case "settings": return t("ভাষা, থিম ও সব অপশন এক জায়গায়","Language, theme and all options");
             case "developer": return t("কার তৈরি এই অ্যাপ","Who built this app");
             case "history": return t("আগের দিনের Step হিসাব","Your past steps");
-            case "records": return t("সেরা দিন, Streak আর Badge","Best day, streak & badges");
+            case "records": return t("Badge আর অর্জনের তালিকা","Your badges and achievements");
+            case "highlights": return t("সেরা দিন, Streak ও মোট হিসাব","Best day, streak & totals");
             case "profile": return t("আপনার তথ্য","Your details");
             case "privacy": return t("তথ্য থাকে শুধু আপনার ফোনে","Your data stays on your phone");
             case "daycount": return t("মোট সক্রিয় দিন ও Streak","Total active days & streak");
@@ -904,7 +909,62 @@ public class MainActivity extends Activity {
         c.addView(tv(metricExplain(key),12.5f,false,MUTED));
     }
 
-    // ---------- RECORDS / BADGES ----------
+
+    // ---------- HIGHLIGHTS ----------
+    void screenHighlights(LinearLayout root){
+        Db db=Db.get(this); int goal=Prefs.goal(this);
+        Db.Day best=db.bestDay();
+        List<Db.Day> week=db.lastDays(7);
+        List<Db.Day> month=db.lastDays(30);
+        long weekTotal=0, monthTotal=0;
+        for(Db.Day d:week) weekTotal+=d.steps;
+        for(Db.Day d:month) monthTotal+=d.steps;
+        if(best!=null&&best.steps>0){
+            LinearLayout bc=card(root);
+            bc.addView(tv(t("🏅 সেরা দিন","🏅 Best Day"),17,true,TEXT));
+            gap(bc,5);
+            bc.addView(tv(dateLabel(best.date),13,false,MUTED));
+            bc.addView(tv(fmtInt(best.steps)+" Steps",26,true,ACCENT2));
+            bc.addView(tv(String.format(Locale.US,"📍 %.1f km   🔥 %.0f kcal",
+                    Prefs.distanceKm(this,best.steps),Prefs.calories(this,best.steps)),12.5f,false,MUTED));
+            bc.setOnClickListener(v->go("day",best.date));
+        }
+        LinearLayout c=card(root);
+        c.addView(tv("Highlights",17.5f,true,TEXT));
+        gap(c,6);
+        String[][] rows={
+            {"🔥 "+t("বর্তমান Streak","Current Streak"),bnNum(String.valueOf(db.streak(goal)))+t(" দিন"," days")},
+            {"📅 "+t("সেরা Streak","Best Streak"),bnNum(String.valueOf(db.bestStreak(goal)))+t(" দিন"," days")},
+            {"🗓️ "+t("এই সপ্তাহে মোট","This week total"),fmtInt(weekTotal)+" Steps"},
+            {"📊 "+t("সপ্তাহের দৈনিক গড়","Week daily average"),fmtInt(weekTotal/7)+" Steps"},
+            {"🗓️ "+t("গত ৩০ দিনে মোট","Last 30 days total"),fmtInt(monthTotal)+" Steps"},
+            {"👣 "+t("সব মিলিয়ে মোট","All-time total"),fmtInt(db.totalSteps())+" Steps"},
+            {"📍 "+t("মোট Distance","Total Distance"),
+                String.format(Locale.US,"%.1f km",Prefs.distanceKm(this,(int)Math.min(Integer.MAX_VALUE,db.totalSteps())))},
+        };
+        for(String[] r:rows){
+            LinearLayout line=row();
+            LinearLayout.LayoutParams p=lpW(); p.topMargin=dp(9);
+            line.setLayoutParams(p);
+            line.addView(tv(r[0],13.5f,false,MUTED),new LinearLayout.LayoutParams(0,-2,1f));
+            line.addView(tv(r[1],14.5f,true,TEXT));
+            c.addView(line);
+        }
+        LinearLayout wc=card(root);
+        wc.addView(tv(t("গত ৭ দিন","Last 7 days"),15.5f,true,TEXT));
+        gap(wc,8);
+        int[] vals=new int[7]; String[] labs=new String[7];
+        for(int i=0;i<7;i++){ vals[i]=week.get(i).steps; labs[i]=week.get(i).date.substring(8); }
+        BarChart chart=new BarChart(vals,labs);
+        chart.highlight=6;
+        chart.onTap=idx->go("day",week.get(idx).date);
+        wc.addView(chart);
+        Button ach=btn(t("👑 আমার অর্জন দেখুন","👑 View My Achievements"),false);
+        ach.setOnClickListener(v->go("records"));
+        root.addView(ach,lpW());
+    }
+
+    // ---------- RECORDS / BADGES (আমার অর্জন) ----------
     static class Badge{
         String id,icon,titleBn,titleEn,descBn,descEn; long target,current;
         Badge(String id,String icon,String tb,String te,String db,String de,long target,long current){
@@ -937,7 +997,11 @@ public class MainActivity extends Activity {
         Db db=Db.get(this); int goal=Prefs.goal(this);
         Db.Day best=db.bestDay();
         LinearLayout c=card(root);
-        c.addView(tv(t("আপনার Records","Your Records"),17.5f,true,TEXT));
+        c.addView(tv(t("আমার অর্জন","My Achievements"),17.5f,true,TEXT));
+        int earnedCount=0; for(Badge bb:badges()) if(bb.earned()) earnedCount++;
+        gap(c,4);
+        c.addView(tv("👑 "+bnNum(String.valueOf(earnedCount))+" / "+bnNum(String.valueOf(badges().size()))
+                +t("টি Badge অর্জন হয়েছে"," badges earned"),13,true,ACCENT2));
         gap(c,8);
         String[][] rows={
             {"🔥 Streak",bnNum(String.valueOf(db.streak(goal)))+t(" দিন"," days")},
@@ -1151,8 +1215,10 @@ public class MainActivity extends Activity {
              "home আজকের steps goal হোম মূল today","home",""},
             {"screen","📅","History",t("আগের দিনের হিসাব","Past days"),
              "history ইতিহাস আগের দিন past days graph গ্রাফ","history",""},
-            {"screen","🏆","Records",t("সেরা দিন, Streak, Badge","Best day, streak, badges"),
-             "records রেকর্ড সেরা best streak badge ব্যাজ","records",""},
+            {"screen","⭐","Highlights",t("সেরা দিন, Streak, সপ্তাহ/মাসের মোট","Best day, streak, week/month totals"),
+             "highlights হাইলাইটস সেরা best streak সপ্তাহ মাস মোট total records রেকর্ড","highlights",""},
+            {"screen","👑",t("আমার অর্জন","My Achievements"),t("Badge আর অর্জনের তালিকা","Badges and achievements"),
+             "অর্জন achievements badge ব্যাজ crown মুকুট","records",""},
             {"screen","👤","Profile",t("নাম, Height, Weight, Goal","Name, height, weight, goal"),
              "profile প্রোফাইল নাম name height উচ্চতা weight ওজন goal লক্ষ্য","profile",""},
             {"screen","⚙️","Settings",t("সব অপশন","All options"),
@@ -1285,7 +1351,7 @@ public class MainActivity extends Activity {
         });
         c.addView(b,lpW());
 
-        String[] popular={t("আজকের Steps","Today's Steps"),"History","Records","Language","Update","Backup"};
+        String[] popular={t("আজকের Steps","Today's Steps"),"History",t("আমার অর্জন","My Achievements"),"Language","Update","Backup"};
         String q=normSearch(searchQuery);
         if(q.isEmpty()){
             List<String> recent=recentSearches();
@@ -2021,7 +2087,8 @@ public class MainActivity extends Activity {
         String[][] items={
             {"🏠","Home",t("আজ কত হাঁটলেন","How much you walked today"),"home","#22C55E"},
             {"📅","History",t("আগের দিনগুলো দেখুন","Look back at past days"),"history","#0EA5E9"},
-            {"⭐","Highlights",t("সেরা দিন আর Badge","Best days and badges"),"records","#F59E0B"},
+            {"⭐","Highlights",t("সেরা দিন ও মোট হিসাব","Best day & totals"),"highlights","#F59E0B"},
+            {"👑",t("আমার অর্জন","My Achievements"),t("Badge আর অর্জন","Badges & achievements"),"records","#EAB308"},
             {"👣","My Step Day Count",t("কত দিন ধরে হাঁটছেন","How many active days"),"daycount","#14B8A6"},
             {"⏰","Reminders",t("সময়মতো মনে করিয়ে দেবে","Timely nudges to walk"),"reminders","#F97316"},
             {"👤","Profile",t("নাম, Height, Weight","Name, height, weight"),"profile","#8B5CF6"},
@@ -2101,7 +2168,7 @@ public class MainActivity extends Activity {
             gap(c,10);
             c.addView(tv(t("যাত্রা শুরু: ","Journey started: ")+dateLabel(firstDay),12.5f,false,MUTED));
         }
-        Button rec=btn(t("🏆 Records ও Badge দেখুন","🏆 View Records & Badges"),false);
+        Button rec=btn(t("👑 আমার অর্জন দেখুন","👑 View My Achievements"),false);
         rec.setOnClickListener(v->go("records"));
         root.addView(rec,lpW());
     }
