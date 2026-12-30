@@ -14,3 +14,4 @@ local.properties
 
 # NOTE: debug.keystore is intentionally committed so updates install
 # over the same signature. Do not delete it.
+*.idsig
