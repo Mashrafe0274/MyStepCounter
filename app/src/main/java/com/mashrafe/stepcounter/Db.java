@@ -70,7 +70,7 @@ public class Db extends SQLiteOpenHelper {
         if(inst==null) inst=new Db(c.getApplicationContext());
         return inst;
     }
-    private Db(Context c){ super(c,"steps.db",null,5); }
+    private Db(Context c){ super(c,"steps.db",null,6); }
 
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE days(date TEXT PRIMARY KEY, steps INTEGER, walk INTEGER, run INTEGER, active INTEGER, goal INTEGER, goal_met INTEGER, active_sec REAL)");
@@ -79,6 +79,13 @@ public class Db extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ts INTEGER, duration_sec INTEGER, steps INTEGER, distance_m REAL, notes TEXT, effort INTEGER, photo_uri TEXT, route TEXT, gps_distance_m REAL)");
         db.execSQL("CREATE TABLE weight_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kg REAL)");
         db.execSQL("CREATE TABLE earned_badges(id TEXT PRIMARY KEY, earned_at INTEGER)");
+        createHealthTables(db);
+    }
+    static void createHealthTables(SQLiteDatabase db){
+        db.execSQL("CREATE TABLE IF NOT EXISTS water_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, ml INTEGER)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS sleep_log(date TEXT PRIMARY KEY, bed_ts INTEGER, wake_ts INTEGER)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS food_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, name_bn TEXT, name_en TEXT, serving TEXT, qty REAL, kcal_per REAL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS custom_foods(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, serving TEXT, kcal REAL)");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int o,int n){
         if(o<2) db.execSQL("CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ts INTEGER, duration_sec INTEGER, steps INTEGER, distance_m REAL)");
@@ -92,6 +99,7 @@ public class Db extends SQLiteOpenHelper {
         }
         if(o<4) ensureDayColumns(db);
         if(o<5) ensureBadgeTable(db);
+        if(o<6) createHealthTables(db);
     }
     private void ensureBadgeTable(SQLiteDatabase db){
         try{ db.execSQL("CREATE TABLE IF NOT EXISTS earned_badges(id TEXT PRIMARY KEY, earned_at INTEGER)"); }
@@ -103,6 +111,7 @@ public class Db extends SQLiteOpenHelper {
         // re-check and every read below assumes they exist.
         ensureDayColumns(db);
         ensureBadgeTable(db);
+        createHealthTables(db);
         // One session per (kind, start-ts): makes restore/double-stop
         // idempotent at the storage layer. If legacy duplicates already
         // exist the index cannot be created; addSession()'s code guard
@@ -740,5 +749,136 @@ public class Db extends SQLiteOpenHelper {
     }
     public synchronized void markAllSeen(){
         getWritableDatabase().execSQL("UPDATE notifs SET seen=1");
+    }
+
+    // ---------- water / sleep / food (v1.6) ----------
+    public static class WaterEntry{ public long id,ts; public int ml;
+        public WaterEntry(long i,long t,int m){id=i;ts=t;ml=m;} }
+    public synchronized long addWater(int ml){
+        if(ml<=0||ml>5000) return -1;
+        ContentValues v=new ContentValues();
+        v.put("ts",System.currentTimeMillis()); v.put("ml",ml);
+        return getWritableDatabase().insert("water_log",null,v);
+    }
+    public synchronized long addWaterAt(long ts,int ml){
+        if(ts<=0||ml<=0||ml>5000) return -1;
+        ContentValues v=new ContentValues(); v.put("ts",ts); v.put("ml",ml);
+        return getWritableDatabase().insert("water_log",null,v);
+    }
+    public synchronized List<WaterEntry> waterEntries(){
+        List<WaterEntry> out=new ArrayList<>();
+        Cursor c=getReadableDatabase().rawQuery("SELECT id,ts,ml FROM water_log ORDER BY ts ASC,id ASC",null);
+        while(c.moveToNext()) out.add(new WaterEntry(c.getLong(0),c.getLong(1),c.getInt(2)));
+        c.close(); return out;
+    }
+    public synchronized int waterMlOn(String date){
+        int total=0;
+        for(WaterEntry w:waterEntries()) if(fmt(new Date(w.ts)).equals(date)) total+=w.ml;
+        return total;
+    }
+    /** Undo: remove today's most recent water entry. @return ml removed, 0 if none. */
+    public synchronized int undoLastWaterToday(){
+        List<WaterEntry> all=waterEntries();
+        for(int i=all.size()-1;i>=0;i--){
+            WaterEntry w=all.get(i);
+            if(fmt(new Date(w.ts)).equals(today())){
+                getWritableDatabase().delete("water_log","id=?",new String[]{String.valueOf(w.id)});
+                return w.ml;
+            }
+        }
+        return 0;
+    }
+    public synchronized boolean deleteWater(long id){
+        return id>0&&getWritableDatabase().delete("water_log","id=?",
+            new String[]{String.valueOf(id)})>0;
+    }
+
+    public static class SleepEntry{ public String date; public long bedTs,wakeTs;
+        public SleepEntry(String d,long b,long w){date=d;bedTs=b;wakeTs=w;}
+        public int minutes(){ return (int)Math.max(0,(wakeTs-bedTs)/60000L); } }
+    /** One sleep record per wake-up date; saving again replaces it. */
+    public synchronized boolean saveSleep(String date,long bedTs,long wakeTs){
+        if(date==null||date.isEmpty()||bedTs<=0||wakeTs<=bedTs) return false;
+        if(wakeTs-bedTs>24L*3600*1000) return false;
+        ContentValues v=new ContentValues();
+        v.put("date",date); v.put("bed_ts",bedTs); v.put("wake_ts",wakeTs);
+        return getWritableDatabase().replace("sleep_log",null,v)>0;
+    }
+    public synchronized List<SleepEntry> sleepEntries(){
+        List<SleepEntry> out=new ArrayList<>();
+        Cursor c=getReadableDatabase().rawQuery(
+            "SELECT date,bed_ts,wake_ts FROM sleep_log ORDER BY date ASC",null);
+        while(c.moveToNext()) out.add(new SleepEntry(c.getString(0),c.getLong(1),c.getLong(2)));
+        c.close(); return out;
+    }
+    public synchronized SleepEntry sleepOn(String date){
+        for(SleepEntry e:sleepEntries()) if(e.date.equals(date)) return e;
+        return null;
+    }
+    public synchronized boolean deleteSleep(String date){
+        return date!=null&&getWritableDatabase().delete("sleep_log","date=?",
+            new String[]{date})>0;
+    }
+
+    public static class FoodEntry{ public long id,ts; public String nameBn,nameEn,serving;
+        public double qty,kcalPer;
+        public FoodEntry(long i,long t,String b,String e,String s,double q,double k){
+            id=i;ts=t;nameBn=b;nameEn=e;serving=s;qty=q;kcalPer=k;}
+        public double kcal(){ return qty*kcalPer; } }
+    public synchronized long addFoodAt(long ts,String bn,String en,String serving,
+                                       double qty,double kcalPer){
+        if(ts<=0||qty<=0||qty>100||kcalPer<0||kcalPer>10000) return -1;
+        if((bn==null||bn.isEmpty())&&(en==null||en.isEmpty())) return -1;
+        ContentValues v=new ContentValues();
+        v.put("ts",ts); v.put("name_bn",bn==null?"":bn); v.put("name_en",en==null?"":en);
+        v.put("serving",serving==null?"":serving); v.put("qty",qty); v.put("kcal_per",kcalPer);
+        return getWritableDatabase().insert("food_log",null,v);
+    }
+    public synchronized List<FoodEntry> foodEntries(){
+        List<FoodEntry> out=new ArrayList<>();
+        Cursor c=getReadableDatabase().rawQuery(
+            "SELECT id,ts,name_bn,name_en,serving,qty,kcal_per FROM food_log ORDER BY ts ASC,id ASC",null);
+        while(c.moveToNext()) out.add(new FoodEntry(c.getLong(0),c.getLong(1),
+            c.getString(2),c.getString(3),c.getString(4),c.getDouble(5),c.getDouble(6)));
+        c.close(); return out;
+    }
+    public synchronized List<FoodEntry> foodOn(String date){
+        List<FoodEntry> out=new ArrayList<>();
+        for(FoodEntry f:foodEntries()) if(fmt(new Date(f.ts)).equals(date)) out.add(f);
+        return out;
+    }
+    public synchronized double foodKcalOn(String date){
+        double t=0; for(FoodEntry f:foodOn(date)) t+=f.kcal(); return t;
+    }
+    public synchronized boolean updateFoodQty(long id,double qty){
+        if(id<=0||qty<=0||qty>100) return false;
+        ContentValues v=new ContentValues(); v.put("qty",qty);
+        return getWritableDatabase().update("food_log",v,"id=?",
+            new String[]{String.valueOf(id)})>0;
+    }
+    public synchronized boolean deleteFood(long id){
+        return id>0&&getWritableDatabase().delete("food_log","id=?",
+            new String[]{String.valueOf(id)})>0;
+    }
+    public static class CustomFood{ public long id; public String name,serving; public double kcal;
+        public CustomFood(long i,String n,String s,double k){id=i;name=n;serving=s;kcal=k;} }
+    public synchronized long addCustomFood(String name,String serving,double kcal){
+        if(name==null||name.trim().isEmpty()||kcal<0||kcal>10000) return -1;
+        ContentValues v=new ContentValues();
+        v.put("name",name.trim()); v.put("serving",serving==null?"":serving.trim());
+        v.put("kcal",kcal);
+        return getWritableDatabase().insert("custom_foods",null,v);
+    }
+    public synchronized List<CustomFood> customFoods(){
+        List<CustomFood> out=new ArrayList<>();
+        Cursor c=getReadableDatabase().rawQuery(
+            "SELECT id,name,serving,kcal FROM custom_foods ORDER BY name ASC",null);
+        while(c.moveToNext()) out.add(new CustomFood(c.getLong(0),c.getString(1),
+            c.getString(2),c.getDouble(3)));
+        c.close(); return out;
+    }
+    public synchronized boolean deleteCustomFood(long id){
+        return id>0&&getWritableDatabase().delete("custom_foods","id=?",
+            new String[]{String.valueOf(id)})>0;
     }
 }

@@ -128,7 +128,7 @@ public class BackupUtil {
         for (String k : new String[]{"age", "cal_target", "cooldown_min",
                 "dist_alert_m", "goal", "hydration_min", "interval_rounds",
                 "interval_run_min", "interval_walk_min", "metronome_bpm",
-                "pace_target_sec", "rem_goal_h", "rem_goal_m", "rem_run_h",
+                "pace_target_sec", "rem_goal_h", "rem_goal_m", "rem_run_h", "water_goal_ml",
                 "rem_run_m", "rem_walk_h", "rem_walk_m", "target_time_min",
                 "utc_offset_seconds", "warmup_min", "weather_code", "wx_code",
                 "wx_rain", "wx_utc_offset"})
@@ -249,6 +249,37 @@ public class BackupUtil {
             }
             root.put("badges", badges);
 
+            // Health features (v1.6): water, sleep, food.
+            JSONArray water = new JSONArray();
+            for (Db.WaterEntry w : db.waterEntries()) {
+                JSONObject o = new JSONObject();
+                o.put("ts", w.ts); o.put("ml", w.ml);
+                water.put(o);
+            }
+            root.put("water", water);
+            JSONArray sleep = new JSONArray();
+            for (Db.SleepEntry e : db.sleepEntries()) {
+                JSONObject o = new JSONObject();
+                o.put("date", e.date); o.put("bed_ts", e.bedTs); o.put("wake_ts", e.wakeTs);
+                sleep.put(o);
+            }
+            root.put("sleep", sleep);
+            JSONArray food = new JSONArray();
+            for (Db.FoodEntry f : db.foodEntries()) {
+                JSONObject o = new JSONObject();
+                o.put("ts", f.ts); o.put("name_bn", f.nameBn); o.put("name_en", f.nameEn);
+                o.put("serving", f.serving); o.put("qty", f.qty); o.put("kcal_per", f.kcalPer);
+                food.put(o);
+            }
+            root.put("food", food);
+            JSONArray customFoods = new JSONArray();
+            for (Db.CustomFood cf : db.customFoods()) {
+                JSONObject o = new JSONObject();
+                o.put("name", cf.name); o.put("serving", cf.serving); o.put("kcal", cf.kcal);
+                customFoods.put(o);
+            }
+            root.put("custom_foods", customFoods);
+
             String json = root.toString(2);
             // Honest result: only hand back JSON our own validator accepts.
             if (validateBackup(new JSONObject(json)) != null) return null;
@@ -265,6 +296,7 @@ public class BackupUtil {
      *  restore will actually apply. */
     public static class Summary {
         public int version, days, sessions, weights, badges;
+        public int water, sleep, food;
         public long createdAt, totalSteps;
         public boolean hasSettings, hasProfile, includesGpsRoutes, includesLocation;
     }
@@ -286,7 +318,8 @@ public class BackupUtil {
         if (version > BACKUP_VERSION)
             return "backup was made by a newer app version";
         boolean anySection = false;
-        for (String key : new String[]{"days", "sessions", "weights", "badges"}) {
+        for (String key : new String[]{"days", "sessions", "weights", "badges",
+                "water", "sleep", "food", "custom_foods"}) {
             if (!root.has(key)) continue;
             if (!(root.opt(key) instanceof JSONArray))
                 return "corrupt backup: " + key;
@@ -349,6 +382,12 @@ public class BackupUtil {
         }
         JSONArray badges = root.optJSONArray("badges");
         if (badges != null) s.badges = badges.length();
+        JSONArray water = root.optJSONArray("water");
+        if (water != null) s.water = water.length();
+        JSONArray sleep = root.optJSONArray("sleep");
+        if (sleep != null) s.sleep = sleep.length();
+        JSONArray food = root.optJSONArray("food");
+        if (food != null) s.food = food.length();
         return s;
     }
 

@@ -75,7 +75,36 @@ public class Reminders extends BroadcastReceiver {
         return sInt(c,"rem_walk_m",0);
     }
     public static boolean anyOn(Context c){
-        return isOn(c,"walk")||isOn(c,"goal")||isOn(c,"run");
+        return isOn(c,"walk")||isOn(c,"goal")||isOn(c,"run")
+            ||sBool(c,"water_reminder_on",false);
+    }
+    /** Water reminder: re-armed every ~2 hours inside 8:00 am–10:00 pm
+     *  while the toggle is on; onReceive skips it once today's goal is
+     *  met. One-shot alarms only (no repeating drift). */
+    public static void scheduleWater(Context c){
+        try{
+            AlarmManager am=(AlarmManager)c.getSystemService(Context.ALARM_SERVICE);
+            if(am==null) return;
+            Intent i=new Intent(c,Reminders.class);
+            i.putExtra(EXTRA_KIND,"water");
+            PendingIntent pi=PendingIntent.getBroadcast(c,104,i,
+                PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+            if(!sBool(c,"water_reminder_on",false)){ am.cancel(pi); return; }
+            Calendar cal=Calendar.getInstance();
+            cal.add(Calendar.HOUR_OF_DAY,2);
+            int h=cal.get(Calendar.HOUR_OF_DAY);
+            if(h>=22||h<8){
+                cal.add(Calendar.DAY_OF_YEAR,h>=22?1:0);
+                cal.set(Calendar.HOUR_OF_DAY,8);
+                cal.set(Calendar.MINUTE,0);
+            }
+            cal.set(Calendar.SECOND,0); cal.set(Calendar.MILLISECOND,0);
+            try{ am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,cal.getTimeInMillis(),pi); }
+            catch(Exception e){
+                try{ am.setInexactRepeating(AlarmManager.RTC_WAKEUP,cal.getTimeInMillis(),
+                        2*AlarmManager.INTERVAL_HOUR,pi); }catch(Exception ignored){}
+            }
+        }catch(Exception ignored){}
     }
 
     public static DeliveryState deliveryState(Context c){
@@ -148,6 +177,7 @@ public class Reminders extends BroadcastReceiver {
         try{ schedule(c,"walk",101); }catch(Exception ignored){}
         try{ schedule(c,"goal",102); }catch(Exception ignored){}
         try{ schedule(c,"run",103); }catch(Exception ignored){}
+        scheduleWater(c);
     }
     /** Next firing time (epoch ms) for a kind, or -1 if it is off.
      *  For showing "next reminder at 8:00 pm" in the UI. */
@@ -195,6 +225,43 @@ public class Reminders extends BroadcastReceiver {
         // Re-arm tomorrow first, whatever happens below (goal already
         // met, notifications blocked, ...). No-op cancel if turned off.
         scheduleAll(c);
+        if("water".equals(kind)){
+            if(!sBool(c,"water_reminder_on",false)) return;
+            boolean bnW=Prefs.bn(c);
+            int ml=Db.get(c).waterMlOn(Db.today());
+            int goal=HealthFeatures.waterGoalMl(c);
+            if(ml>=goal) return; // goal done — no nagging
+            String titleW=bnW?"💧 পানি খাওয়ার সময়":"💧 Time for water";
+            String bodyW=bnW?("আজ "+ml+" ml পানি খেয়েছেন, Goal "+goal+" ml। এক গ্লাস পানি খেয়ে নিন।")
+                             :("You have had "+ml+" ml of "+goal+" ml today. Have a glass of water.");
+            Db.get(c).addNotif(titleW,bodyW);
+            NotificationManager nmW=(NotificationManager)
+                    c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if(nmW==null||!canDeliver(c)){
+                Prefs.sp(c).edit()
+                        .putLong("rem_blocked_ts",System.currentTimeMillis())
+                        .putString("rem_blocked_kind",kind).apply();
+                return;
+            }
+            nmW.createNotificationChannel(new NotificationChannel(
+                    StepService.CH_ALERT,"Goal & Badges",
+                    NotificationManager.IMPORTANCE_DEFAULT));
+            Intent openW=new Intent(c,MainActivity.class);
+            openW.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent piW=PendingIntent.getActivity(c,3,openW,
+                    PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+            Notification nW=new Notification.Builder(c,StepService.CH_ALERT)
+                    .setSmallIcon(R.drawable.ic_stat_steps)
+                    .setContentTitle(titleW).setContentText(bodyW)
+                    .setStyle(new Notification.BigTextStyle().bigText(bodyW))
+                    .setContentIntent(piW).setAutoCancel(true).build();
+            try{ nmW.notify(14,nW); }catch(SecurityException e){
+                Prefs.sp(c).edit()
+                        .putLong("rem_blocked_ts",System.currentTimeMillis())
+                        .putString("rem_blocked_kind",kind).apply();
+            }
+            return;
+        }
         if(!isOn(c,kind)) return;
         // Clock/timezone moved backwards can re-fire today's alarm;
         // each kind fires at most once per local date.

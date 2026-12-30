@@ -838,6 +838,9 @@ public class MainActivity extends Activity {
             case "runstats": screenRunStats(content); break;
             case "guides": screenGuides(content); break;
             case "weightlog": screenWeightLog(content); break;
+            case "water": HealthFeatures.screenWater(this,content); break;
+            case "sleep": HealthFeatures.screenSleep(this,content); break;
+            case "food": HealthFeatures.screenFood(this,content); break;
             case "routemap": screenRouteMap(content,param); break;
             case "setup": screenSetup(content); break;
             case "profile": screenProfile(content); break;
@@ -954,6 +957,9 @@ public class MainActivity extends Activity {
             case "runstats": return t("Run-এর হিসাব","Run Stats");
             case "guides": return t("গাইড ও Plan","Guides & Plans");
             case "weightlog": return t("ওজনের হিসাব","Weight Log");
+            case "water": return t("পানির হিসাব","Water Intake");
+            case "sleep": return t("ঘুমের হিসাব","Sleep Log");
+            case "food": return t("খাবারের ক্যালোরি","Food Calories");
             case "routemap": return t("GPS Route","GPS Route");
             case "profile": return "Profile";
             case "editdetails": return t("তথ্য বদলান","Edit Details");
@@ -992,6 +998,9 @@ public class MainActivity extends Activity {
             case "reminders": return t("হাঁটা ও Goal-এর Reminder","Walk & goal reminders");
             case "permissions": return t("কোন অনুমতি কেন লাগে","Why each permission is needed");
             case "help": return t("কীভাবে কাজ করে, সাধারণ প্রশ্ন","How it works, FAQ");
+            case "water": return t("প্রতিদিন কত পানি খেলেন","How much water you drink");
+            case "sleep": return t("কখন ঘুমালেন, কখন উঠলেন","Bedtime and wake time");
+            case "food": return t("বাংলাদেশি খাবারের ক্যালোরি","Bangladeshi food calories");
             default: return t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy");
         }
     }
@@ -1260,6 +1269,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams rp=lpW(); rp.bottomMargin=dp(9);
             root.addView(r,rp);
         }
+        HealthFeatures.homeCard(this,root);
         if(Prefs.paused(this)){
             LinearLayout pc=card(root);
             pc.addView(tv(t("⏸️ Step গোনা বন্ধ আছে","⏸️ Counting is paused"),14,true,TEXT));
@@ -2414,6 +2424,12 @@ public class MainActivity extends Activity {
              "bmi bmr tdee স্বাস্থ্য health ওজন weight age বয়স chart চার্ট গ্রাফ","profile",""},
             {"screen","⚖️",t("ওজনের হিসাব","Weight Log"),t("ওজনের গ্রাফ","Weight graph"),
              "weight log ওজন গ্রাফ","weightlog",""},
+            {"screen","💧",t("পানির হিসাব","Water Intake"),t("গ্লাস, ml, Goal ও Reminder","Glasses, ml, goal & reminder"),
+             "water পানি গ্লাস glass ml drink খাওয়া তৃষ্ণা","water",""},
+            {"screen","😴",t("ঘুমের হিসাব","Sleep Log"),t("ঘুম ও ওঠার সময়, গড় ঘুম","Bedtime, wake time, average"),
+             "sleep ঘুম bedtime wake ওঠা রাত","sleep",""},
+            {"screen","🍽️",t("খাবারের ক্যালোরি","Food Calories"),t("ভাত, বিরিয়ানি, মাছ — সব খাবারের kcal","Rice, biryani, fish — kcal for foods"),
+             "food খাবার ক্যালোরি calorie kcal ভাত বিরিয়ানি মাছ ডিম ফুচকা চা মিষ্টি rice biryani","food",""},
             {"screen","🏃","Running / Run Settings",t("Target, Interval, Voice, GPS","Targets, intervals, voice, GPS"),
              "running run দৌড় target interval voice gps route map weather আবহাওয়া pace splits metronome","running",""},
             {"screen","📊",t("Run-এর হিসাব","Run Stats"),t("Personal Best, Challenge, Export","Personal bests, challenge, export"),
@@ -3299,6 +3315,9 @@ public class MainActivity extends Activity {
             +"\n"+t("Run/Walk: ","Runs/walks: ")+bnNum(String.valueOf(sum.sessions))
             +"\n"+t("ওজনের হিসাব: ","Weight entries: ")+bnNum(String.valueOf(sum.weights))
             +"\n"+t("Badge: ","Badges: ")+bnNum(String.valueOf(sum.badges))
+            +(sum.water>0?"\n"+t("পানির হিসাব: ","Water entries: ")+bnNum(String.valueOf(sum.water)):"")
+            +(sum.sleep>0?"\n"+t("ঘুমের হিসাব: ","Sleep entries: ")+bnNum(String.valueOf(sum.sleep)):"")
+            +(sum.food>0?"\n"+t("খাবারের হিসাব: ","Food entries: ")+bnNum(String.valueOf(sum.food)):"")
             +(sum.includesGpsRoutes||sum.includesLocation
                 ?"\n\n"+t("⚠️ এই Backup-এ GPS Route/অবস্থানের তথ্য আছে। ফিরিয়ে আনলে সেগুলোও এই ফোনে আসবে।",
                     "⚠️ This backup contains GPS routes/location data. Restoring brings them onto this phone too.")
@@ -3371,6 +3390,67 @@ public class MainActivity extends Activity {
                 }
                 Db.get(this).restoreWeightLog(entries);
                 refreshWeightFromLog();
+            }
+            // Health features merge: water/food dedupe by ts+amount/name,
+            // sleep keeps the existing record per date.
+            JSONArray waterArr=root.optJSONArray("water");
+            if(waterArr!=null){
+                java.util.Set<String> have=new java.util.HashSet<>();
+                for(Db.WaterEntry w:Db.get(this).waterEntries())
+                    have.add(w.ts+"|"+w.ml);
+                for(int i=0;i<waterArr.length();i++){
+                    JSONObject o=waterArr.optJSONObject(i);
+                    if(o==null) continue;
+                    String key=o.optLong("ts")+"|"+o.optInt("ml");
+                    if(!have.contains(key)){
+                        Db.get(this).addWaterAt(o.optLong("ts"),o.optInt("ml"));
+                        have.add(key);
+                    }
+                }
+            }
+            JSONArray sleepArr=root.optJSONArray("sleep");
+            if(sleepArr!=null){
+                for(int i=0;i<sleepArr.length();i++){
+                    JSONObject o=sleepArr.optJSONObject(i);
+                    if(o==null) continue;
+                    String date=o.optString("date","");
+                    if(date.isEmpty()||Db.get(this).sleepOn(date)!=null) continue;
+                    Db.get(this).saveSleep(date,o.optLong("bed_ts"),o.optLong("wake_ts"));
+                }
+            }
+            JSONArray foodArr=root.optJSONArray("food");
+            if(foodArr!=null){
+                java.util.Set<String> have=new java.util.HashSet<>();
+                for(Db.FoodEntry f:Db.get(this).foodEntries())
+                    have.add(f.ts+"|"+f.nameBn+"|"+f.nameEn+"|"+f.qty);
+                for(int i=0;i<foodArr.length();i++){
+                    JSONObject o=foodArr.optJSONObject(i);
+                    if(o==null) continue;
+                    String key=o.optLong("ts")+"|"+o.optString("name_bn","")
+                        +"|"+o.optString("name_en","")+"|"+o.optDouble("qty",1);
+                    if(!have.contains(key)){
+                        Db.get(this).addFoodAt(o.optLong("ts"),
+                            o.optString("name_bn",""),o.optString("name_en",""),
+                            o.optString("serving",""),o.optDouble("qty",1),
+                            o.optDouble("kcal_per",0));
+                        have.add(key);
+                    }
+                }
+            }
+            JSONArray customArr=root.optJSONArray("custom_foods");
+            if(customArr!=null){
+                java.util.Set<String> have=new java.util.HashSet<>();
+                for(Db.CustomFood cf:Db.get(this).customFoods()) have.add(cf.name);
+                for(int i=0;i<customArr.length();i++){
+                    JSONObject o=customArr.optJSONObject(i);
+                    if(o==null) continue;
+                    String name=o.optString("name","");
+                    if(!name.isEmpty()&&!have.contains(name)){
+                        Db.get(this).addCustomFood(name,
+                            o.optString("serving",""),o.optDouble("kcal",0));
+                        have.add(name);
+                    }
+                }
             }
             BackupUtil.applySettings(this,root);
             BackupUtil.applyBadges(this,root);
@@ -3609,6 +3689,9 @@ public class MainActivity extends Activity {
             {"⏰","Reminders",t("সময়মতো মনে করিয়ে দেবে","Timely nudges to walk"),"reminders","#F97316"},
             {"👤","Profile",t("নাম, Height, Weight","Name, height, weight"),"profile","#8B5CF6"},
             {"❤️",t("স্বাস্থ্য (BMI ও BMR)","Health (BMI & BMR)"),t("BMI চার্ট, BMR ও ক্যালোরি","BMI chart, BMR & calories"),"profile","#EF4444"},
+            {"💧",t("পানির হিসাব","Water"),t("প্রতিদিন কত পানি খেলেন","Daily water intake"),"water","#0284C7"},
+            {"😴",t("ঘুমের হিসাব","Sleep"),t("ঘুম ও ওঠার সময়","Bedtime & wake time"),"sleep","#6366F1"},
+            {"🍽️",t("খাবারের ক্যালোরি","Food Calories"),t("বাংলাদেশি খাবারের হিসাব","Bangladeshi food log"),"food","#EA580C"},
             {"🔐","Permissions",t("কী কী অনুমতি চালু আছে","Which permissions are on"),"permissions","#EC4899"},
             {"❓","Help",t("প্রশ্নের উত্তর এখানে","Answers to common questions"),"help","#06B6D4"},
             {"⚙️","Settings",t("ভাষা, থিম, Design","Language, theme, design"),"settings","#64748B"},
