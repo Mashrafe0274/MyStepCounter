@@ -1757,7 +1757,7 @@ public class MainActivity extends Activity {
                    :fi[0]+" ft "+fi[1]+" in";
     }
     String cmLabel(float cm){
-        String n=String.format(Locale.US,"%.0f",cm);
+        String n=trimDecimal(cm);
         return (bn()?bnNum(n):n)+" cm";
     }
     /** Height in the chosen unit first, the other unit in brackets. */
@@ -1813,7 +1813,7 @@ public class MainActivity extends Activity {
         cmCol.addView(tv("Cm",13,true,MUTED));
         gap(cmCol,4);
         EditText cmEt=heightField(t("যেমন 175","e.g. 175"),
-            set?String.format(Locale.US,"%.0f",cm):"");
+            set?trimDecimal(cm):"");
         cmCol.addView(cmEt,lpW());
         wrap.addView(cmCol,lpW());
         gap(wrap,10);
@@ -1852,7 +1852,7 @@ public class MainActivity extends Activity {
         cmBtn.setOnClickListener(v->{
             if(useFt[0]){
                 float conv=parseHeightCm(true,feetEt,inchEt,cmEt);
-                if(conv>0) cmEt.setText(String.format(Locale.US,"%.0f",conv));
+                if(conv>0) cmEt.setText(trimDecimal(conv));
             }
             useFt[0]=false; refresh.run(); cmEt.requestFocus();
         });
@@ -1987,7 +1987,7 @@ public class MainActivity extends Activity {
         String[][] rows={
             {"📏 Height",heightLabel()},
             {"⚖️ Weight",Prefs.isWeightSet(this)
-                ?String.format(Locale.US,"%.1f kg",Prefs.weightKg(this)):t("বসানো হয়নি","Not set")},
+                ?trimDecimal(Prefs.weightKg(this))+" kg":t("বসানো হয়নি","Not set")},
             {"🎯 Daily Goal",Prefs.isGoalSet(this)?fmtInt(Prefs.goal(this))+" Steps":t("বসানো হয়নি","Not set")},
             {"🎂 "+t("বয়স (Age)","Age"),sp().getInt("age",0)>0
                 ?bnNum(String.valueOf(sp().getInt("age",0))):t("বসানো হয়নি","Not set")},
@@ -2125,7 +2125,7 @@ public class MainActivity extends Activity {
         double bmi=w/Math.pow(h/100.0,2);
         String cat=bmi<18.5?t("কম ওজন","Underweight"):bmi<25?t("স্বাভাবিক","Normal")
                 :bmi<30?t("বেশি ওজন","Overweight"):t("স্থূলতা","Obese");
-        c.addView(tv("BMI: "+String.format(Locale.US,"%.1f",bmi)+" — "+cat,16,true,ACCENT2));
+        c.addView(tv("BMI: "+String.format(Locale.US,"%.2f",bmi)+" — "+cat,16,true,ACCENT2));
         gap(c,6);
         // visual scale 14..40 with marker
         FrameLayout scale=new FrameLayout(this);
@@ -2198,6 +2198,7 @@ public class MainActivity extends Activity {
                 {t("হালকা পরিশ্রম","Light"),"1.375"},
                 {t("মাঝারি পরিশ্রম","Moderate"),"1.55"},
                 {t("বেশি পরিশ্রম","Very active"),"1.725"},
+                {t("ক্রীড়াবিদ / খুব বেশি পরিশ্রম","Athlete / extra active"),"1.9"},
             };
             c.addView(tv(t("প্রতিদিন মোট ক্যালোরি দরকার (TDEE):","Daily calorie need (TDEE):"),13.5f,true,TEXT));
             for(String[] lv:levels){
@@ -2213,9 +2214,12 @@ public class MainActivity extends Activity {
             c.addView(tv(t("আজ হাঁটা-দৌড়ে খরচ হয়েছে আনুমানিক ","Burned today by walking/running: ~")
                     +Math.round(Prefs.calories(this,today.steps))+" kcal",12.5f,false,MUTED));
         }
+        gap(c,4);
+        c.addView(tv(t("Source: WHO (BMI) • Mifflin–St Jeor formula (BMR)",
+                "Source: WHO (BMI) • Mifflin–St Jeor formula (BMR)"),11,false,MUTED));
         gap(c,8);
-        c.addView(tv(t("এগুলো আনুমানিক হিসাব, চিকিৎসকের পরামর্শের বিকল্প নয়।",
-                "These are estimates, not medical advice."),11.5f,false,MUTED));
+        c.addView(tv(t("হিসাবটা আন্তর্জাতিক formula দিয়ে একদম ঠিকভাবে করা — তবে BMR/TDEE শরীরের আনুমানিক হিসাব, মাপা মান নয়। চিকিৎসকের পরামর্শের বিকল্প নয়।",
+                "Calculated exactly with the international formula — but BMR/TDEE are body estimates, not measured values. Not medical advice."),11.5f,false,MUTED));
         gap(c,10);
         Button wl=btn(t("⚖️ ওজনের হিসাব (Weight Log)","⚖️ Weight Log"),false);
         wl.setOnClickListener(v->go("weightlog"));
@@ -2227,7 +2231,7 @@ public class MainActivity extends Activity {
         gap(c,6);
         c.addView(tv(sp().getBoolean("weight_set",false)
                 ?t("বর্তমান ওজন: ","Current weight: ")
-                    +String.format(Locale.US,"%.1f kg",Prefs.weightKg(this))
+                    +trimDecimal(Prefs.weightKg(this))+" kg"
                 :t("বর্তমান ওজন: বসানো হয়নি","Current weight: not set"),14,true,ACCENT2));
         gap(c,10);
         Button add=btn(t("➕ আজকের ওজন যোগ করুন","➕ Add today's weight"),true);
@@ -2267,7 +2271,7 @@ public class MainActivity extends Activity {
             line.addView(tv(new SimpleDateFormat("d MMM yyyy",Locale.ENGLISH)
                     .format(new Date(we.ts)),13,false,MUTED),
                     new LinearLayout.LayoutParams(0,-2,1f));
-            line.addView(tv(String.format(Locale.US,"%.1f kg",we.kg),14,true,TEXT));
+            line.addView(tv(trimDecimal((float)we.kg)+" kg",14,true,TEXT));
             gapH(line,8);
             TextView edit=tv("✏️",15,false,ACCENT2);
             edit.setContentDescription(t("ওজন বদলান","Edit weight"));
@@ -2293,7 +2297,7 @@ public class MainActivity extends Activity {
             del.setOnClickListener(v->new AlertDialog.Builder(this,dialogStyle())
                 .setTitle(t("এই ওজন মুছবেন?","Delete this weight entry?"))
                 .setMessage(new SimpleDateFormat("d MMM yyyy",Locale.ENGLISH).format(new Date(we.ts))
-                        +" • "+String.format(Locale.US,"%.1f kg",we.kg))
+                        +" • "+trimDecimal((float)we.kg)+" kg")
                 .setPositiveButton(t("হ্যাঁ, মুছুন","Yes, delete"),(d,w)->{
                     Db.get(this).deleteWeight(we.id);
                     refreshWeightFromLog();
@@ -5394,7 +5398,7 @@ public class MainActivity extends Activity {
         editDraft.put("hunit",heightUnit());
         editDraft.put("feet",hSet?String.valueOf(fi[0]):"");
         editDraft.put("inch",hSet?String.valueOf(fi[1]):"");
-        editDraft.put("cm",hSet?String.format(Locale.US,"%.0f",cm):"");
+        editDraft.put("cm",hSet?trimDecimal(cm):"");
         editDraft.put("weight",sp().getBoolean("weight_set",false)
                 ?trimDecimal(Prefs.weightKg(this)):"");
         editDraft.put("goal",Prefs.isGoalSet(this)?String.valueOf(Prefs.goal(this)):"");
@@ -5506,7 +5510,7 @@ public class MainActivity extends Activity {
                     String inS=draftGet("inch").trim();
                     float inch=inS.isEmpty()?0f:Float.parseFloat(inS);
                     if(feet>=3&&feet<=7&&inch>=0&&inch<12)
-                        editDraft.put("cm",String.format(Locale.US,"%.0f",(feet*12f+inch)*2.54f));
+                        editDraft.put("cm",trimDecimal((feet*12f+inch)*2.54f));
                 }catch(Exception ignored){}
             }
             editDraft.put("hunit","cm"); render();
