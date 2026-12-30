@@ -13,6 +13,7 @@ A fully offline Android step counter. Counting and all your data stay on your ph
 ## Features / ফিচার
 
 - Hardware step sensor (`TYPE_STEP_COUNTER`) দিয়ে সবচেয়ে সঠিক গোনা, অ্যাপ বন্ধ থাকলেও ও ফোন restart-এর পরেও চলে; sensor না থাকলে accelerometer fallback
+- Welcome Splash: অ্যাপ খুললেই Logo + নাম + স্বাগতম লেখা, progress line ৪.৫ সেকেন্ডে ভরে সুন্দর transition-এ অ্যাপে ঢোকে; চাপ দিলে এড়িয়ে যাওয়া যায়। Step গোনা splash-এর জন্য অপেক্ষা করে না — service/sensor সঙ্গে সঙ্গেই শুরু হয় / Welcome splash on every open (logo, name, welcome text, 4.5s progress line, tap to skip); counting starts immediately regardless
 - Hourly breakdown, History (৭ দিন / ৩০ দিন গ্রাফ + তালিকা), দিনের বিস্তারিত হিসাব
 - Streak, Records, Badges (প্রথম Goal, ২০ হাজার দিন, ১ লক্ষ / ১০ লক্ষ মোট, ৭/৩০ দিনের Streak)
 - Daily Goal (default 10,000) — পূরণ হলে notification + vibration
@@ -74,7 +75,7 @@ Base64 বানানো: `printf '1. ...\n2. ...\n' | base64 -w0` (UTF-8 numbe
 
 ## Tech
 
-Pure Java, কোনো third-party library নেই। minSdk 26 (Android 8.0+), targetSdk 34. Package: `com.mashrafe.stepcounter`, Version 1.0 (Build 1).
+Pure Java, কোনো third-party library নেই। minSdk 26 (Android 8.0+), targetSdk 34. Package: `com.mashrafe.stepcounter`, Version 2.6 (Build 17).
 
 ## Developer
 

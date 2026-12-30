@@ -111,7 +111,7 @@ public class MainActivity extends Activity {
             if(ov.getParent() instanceof ViewGroup)
                 ((ViewGroup)ov.getParent()).removeView(ov);
             contentHost.addView(ov,new FrameLayout.LayoutParams(-1,-1));
-            ov.animate().alpha(0f).translationY(-dp(24)).setDuration(300)
+            ov.animate().alpha(0f).translationY(-dp(24)).setDuration(420)
                 .withEndAction(()->contentHost.removeView(ov)).start();
         }
     }
@@ -240,7 +240,7 @@ public class MainActivity extends Activity {
                 // Never render over the Welcome splash: screen defaults to
                 // "home", so the 1s tick used to replace the splash after
                 // ~1s — the progress line never got to fill (user bug
-                // 2026-12-30). The splash owns the screen for its 5s.
+                // 2026-12-30). The splash owns the screen for its 4.5s.
                 if(!splashDone){ handler.postDelayed(this,1000); return; }
                 // Performance: do NOT rebuild the whole screen every
                 // second (that blocked taps). Home re-renders only when
@@ -3162,7 +3162,9 @@ public class MainActivity extends Activity {
             "All data stays only on your phone. No account, no ads. Internet is only for updates, weather and maps, when you enable them."}},
           {{"🎨 সাজানো","🎨 Personalise"},
            {"বাংলা/English ভাষা, Dark/Mid/Light theme, লেখার আকার, রঙ — নিজের মতো সাজাতে পারবেন। Search দিয়ে অ্যাপের সবকিছু খুঁজে পাবেন।",
-            "Bangla/English, dark/mid/light themes, text size and colours. Search finds everything in the app."}},
+            "Bangla/English, dark/mid/light themes, text size and colours. Search finds everything in the app."},
+           {"অ্যাপ খুললেই Logo, নাম আর স্বাগতম লেখাসহ সুন্দর Welcome পর্দা আসবে, নিচের line ৪–৫ সেকেন্ডে ভরে অ্যাপে ঢুকবে — চাইলে চাপ দিয়েই এড়িয়ে যাওয়া যাবে। Step গোনা এর জন্য থামে না, পেছনে চলতেই থাকে।",
+            "Every open starts with a Welcome screen — logo, app name and a progress line that fills in 4–5 seconds, then glides into the app. Tap anywhere to skip; step counting never waits for it."}},
         };
         // Which column each group belongs to, same order as groups[]:
         // Basic = everyday core (counting, goal, privacy, personalise);
@@ -5778,9 +5780,22 @@ public class MainActivity extends Activity {
         name.setGravity(Gravity.CENTER);
         root.addView(name);
         gap(root,8);
-        TextView tag=tv("হাঁটো প্রতিদিন, সুস্থ থাকো",16,false,ACCENT2);
+        // Welcome text on every app open (v2.6), under the app name.
+        TextView welcome=tv(t("👋 স্বাগতম!","👋 Welcome!"),19,true,ACCENT2);
+        welcome.setGravity(Gravity.CENTER);
+        root.addView(welcome);
+        gap(root,5);
+        TextView tag=tv(t("হাঁটো প্রতিদিন, সুস্থ থাকো",
+                "Walk daily, stay healthy"),15,false,MUTED);
         tag.setGravity(Gravity.CENTER);
         root.addView(tag);
+        // Gentle staggered rise-in for name/Welcome/tagline.
+        View[] rise={name,welcome,tag};
+        for(int i=0;i<rise.length;i++){
+            rise[i].setAlpha(0f); rise[i].setTranslationY(dp(14));
+            rise[i].animate().alpha(1f).translationY(0f)
+                    .setStartDelay(150L+i*160L).setDuration(550).start();
+        }
         gap(root,26);
         // thin progress line
         FrameLayout track=new FrameLayout(this);
@@ -5791,16 +5806,24 @@ public class MainActivity extends Activity {
         line.setBackground(roundBg(ACCENT,0,999));
         track.addView(line);
         root.addView(track);
-        // Progress line fills over exactly 5 seconds, driven by ONE
-        // animator that also ends the splash — no separate timer that
-        // can fire before the line is full. Started on the first frame
-        // actually drawn, so startup/layout time never eats into it.
+        // Progress line fills over 4.5 seconds (v2.6; was 3.5s), driven
+        // by ONE animator that also ends the splash — no separate timer
+        // that can fire before the line is full. Started on the first
+        // frame actually drawn, so startup/layout time never eats into
+        // it. Step counting does NOT wait for this: autoStartCounting()
+        // already ran in onCreate before showSplash(), and again in
+        // onResume, so the service/sensor run during the splash.
         line.setPivotX(0f);
         line.setScaleX(0f);
         splashLine=line;
+        gap(root,14);
+        TextView skip=tv(t("এড়াতে যেকোনো জায়গায় চাপ দিন",
+                "Tap anywhere to skip"),12,false,MUTED);
+        skip.setGravity(Gravity.CENTER);
+        root.addView(skip);
         // bottom credits
         LinearLayout bottom=col();
-        LinearLayout.LayoutParams bp=lpW(); bp.topMargin=dp(90);
+        LinearLayout.LayoutParams bp=lpW(); bp.topMargin=dp(64);
         bottom.setLayoutParams(bp);
         TextView ver=tv("Version "+UpdateChecker.currentVersion(this),12,false,MUTED);
         ver.setGravity(Gravity.CENTER);
@@ -5817,7 +5840,7 @@ public class MainActivity extends Activity {
         root.post(()->{
             if(splashDone||splashLine==null) return;
             splashAnim=android.animation.ValueAnimator.ofFloat(0f,1f);
-            splashAnim.setDuration(3500);
+            splashAnim.setDuration(4500);
             splashAnim.setInterpolator(
                 new android.view.animation.LinearInterpolator());
             splashAnim.addUpdateListener(a->
@@ -5842,7 +5865,7 @@ public class MainActivity extends Activity {
         // out over it (see setScreenView) — no black gap between them.
         splashOverlay=splashRoot;
         if(splashLogo!=null) splashLogo.animate().scaleX(1.15f).scaleY(1.15f)
-                .setDuration(300).start();
+                .setDuration(420).start();
         afterSplash();
     }
     void afterSplash(){
