@@ -451,8 +451,6 @@ public class MainActivity extends Activity {
             names.addView(tv(screenTitle(),20,true,TEXT));
             names.addView(tv(screenSubtitle(),13,false,MUTED));
             bar.addView(names,np);
-            bar.addView(iconBtn("👑",0,()->go("records")));
-            gapH(bar,6);
             View av=avatarView(40);
             av.setOnClickListener(v->go("profile"));
             bar.addView(av);
