@@ -26,7 +26,7 @@ import java.net.URL;
 public class UpdateChecker {
     public static final String GITHUB_OWNER="Mashrafe0274";
     public static final String GITHUB_REPO="MyStepCounter";
-    public static final String CURRENT_VERSION="1.1";
+    public static final String CURRENT_VERSION="1.3";
 
     public static boolean configured(){ return true; }
 

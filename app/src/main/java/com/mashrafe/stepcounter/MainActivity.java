@@ -47,6 +47,7 @@ import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.HashMap;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -55,7 +56,14 @@ public class MainActivity extends Activity {
     // theme colours (set in render)
     int BG,CARD,BORDER,TEXT,MUTED,ACCENT,ACCENT2,ONACCENT;
     String screen="home", param="";
+    // Navigation history: each entry is {screen, param, scrollY} so Back
+    // returns to the exact place the user left, not the top of the page.
     final ArrayList<String[]> stack=new ArrayList<>();
+    // Scroll position remembered per root tab (bottom nav / drawer roots).
+    final HashMap<String,Integer> tabScroll=new HashMap<>();
+    ScrollView currentSv=null;      // ScrollView of the currently shown screen
+    String currentKey=null;         // screen+"|"+param of the shown screen
+    int pendingScroll=-1;           // scrollY to restore on next render (-1 = auto)
     String histTab="7";
     boolean expandPrivacy=false, expandAbout=false, expandDesign=false, drawerOpen=false;
     String searchQuery="";
@@ -160,20 +168,32 @@ public class MainActivity extends Activity {
         });
     }
 
+    int curScroll(){ return currentSv!=null?currentSv.getScrollY():0; }
     void go(String s){ go(s,""); }
     void go(String s,String p){
         if(screen.equals(s)&&param.equals(p)) { render(); return; }
-        stack.add(new String[]{screen,param});
-        screen=s; param=p; pendingAnim=true; render();
+        // Remember where we are leaving from, so Back lands right back here.
+        stack.add(new String[]{screen,param,String.valueOf(curScroll())});
+        screen=s; param=p; pendingAnim=true; pendingScroll=0; render();
     }
-    void goRoot(String s){ stack.clear(); screen=s; param=""; pendingAnim=true; render(); }
+    void goRoot(String s){
+        // Switching root tabs: keep each tab's scroll position.
+        tabScroll.put(screen+"|"+param,curScroll());
+        stack.clear(); screen=s; param=""; pendingAnim=true;
+        Integer y=tabScroll.get(s+"|");
+        pendingScroll=y!=null?y:0;
+        render();
+    }
     @Override public void onBackPressed(){
         if(drawerOpen){ drawerOpen=false; render(); return; }
         if(!stack.isEmpty()){
             String[] prev=stack.remove(stack.size()-1);
-            screen=prev[0]; param=prev[1]; render();
+            screen=prev[0]; param=prev[1];
+            pendingScroll=prev.length>2?parseScroll(prev[2]):0;
+            render();
         }else super.onBackPressed();
     }
+    int parseScroll(String v){ try{ return Integer.parseInt(v); }catch(Exception e){ return 0; } }
 
     // ---------- UI helpers ----------
     GradientDrawable roundBg(int fill,int stroke,float radius){
@@ -391,6 +411,17 @@ public class MainActivity extends Activity {
     void render(){
         animatingNow=pendingAnim; pendingAnim=false;
         cardAnimIndex=0;
+        // Decide scroll position for the screen being built:
+        // explicit restore (Back / tab switch / forward-to-top) wins;
+        // an in-place re-render of the same screen keeps its position
+        // (expand/collapse, toggles, drawer, 1s refresh) instead of
+        // jumping to the top.
+        final String key=screen+"|"+param;
+        final int restoreY;
+        if(pendingScroll>=0) restoreY=pendingScroll;
+        else if(key.equals(currentKey)) restoreY=curScroll();
+        else restoreY=0;
+        pendingScroll=-1;
         String appearance=sp().getString("appearance","dark");
         boolean systemDark=(getResources().getConfiguration().uiMode
                 & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
@@ -490,6 +521,18 @@ public class MainActivity extends Activity {
             }
         }else{
             setContentView(root);
+        }
+        currentSv=sv; currentKey=key;
+        if(restoreY>0){
+            // Restore after layout so the content height is known.
+            sv.getViewTreeObserver().addOnGlobalLayoutListener(
+                new android.view.ViewTreeObserver.OnGlobalLayoutListener(){
+                    @Override public void onGlobalLayout(){
+                        sv.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                        sv.scrollTo(0,restoreY);
+                    }
+                });
+            sv.post(()->sv.scrollTo(0,restoreY));
         }
     }
 
@@ -1959,7 +2002,7 @@ public class MainActivity extends Activity {
         tag.setGravity(Gravity.CENTER);
         c.addView(tag);
         gap(c,7);
-        c.addView(pill("Version 1.1 (Build 2)"));
+        c.addView(pill("Version "+UpdateChecker.CURRENT_VERSION+" (Build 4)"));
         LinearLayout d=card(root);
         d.addView(tv(t("এই অ্যাপ কী করে","What this app does"),17,true,TEXT));
         gap(d,6);
@@ -2306,8 +2349,8 @@ public class MainActivity extends Activity {
         settingRow(pa,"ℹ️","About",t("অ্যাপটা কী কাজে লাগে","What this app is for"),
             expandAbout?"▾":"▸",()->{ expandAbout=!expandAbout; render(); });
         if(expandAbout){
-            pa.addView(tv(t("My Step Counter Version 1.1 — প্রতিদিনের Steps, Distance, Calories, Goal, Streak আর Records হিসাব করে, সম্পূর্ণ offline।",
-                    "My Step Counter Version 1.1 — daily steps, distance, calories, goal, streak and records, fully offline."),12.5f,false,MUTED));
+            pa.addView(tv(t("My Step Counter Version "+UpdateChecker.CURRENT_VERSION+" — প্রতিদিনের Steps, Distance, Calories, Goal, Streak আর Records হিসাব করে, সম্পূর্ণ offline।",
+                    "My Step Counter Version "+UpdateChecker.CURRENT_VERSION+" — daily steps, distance, calories, goal, streak and records, fully offline."),12.5f,false,MUTED));
             gap(pa,6);
         }
         settingRow(pa,"📄",t("Privacy Policy (পুরোটা পড়ুন)","Privacy Policy (read in full)"),"","",()->go("privacy"));
@@ -2326,8 +2369,8 @@ public class MainActivity extends Activity {
     void doUpdateCheck(){
         if(!UpdateChecker.configured()){
             infoDialog("App Update",t(
-                "Update-এর ঠিকানা এখনো বসানো হয়নি। GitHub repo তৈরি করে অ্যাপে তার ঠিকানা বসালেই এখান থেকে নতুন version চেক করা যাবে। এখন আপনি Version 1.1 ব্যবহার করছেন।",
-                "The update source is not set up yet. Once the GitHub repo is created and its address is added to the app, updates can be checked here. You are on Version 1.1."));
+                "Update-এর ঠিকানা এখনো বসানো হয়নি। GitHub repo তৈরি করে অ্যাপে তার ঠিকানা বসালেই এখান থেকে নতুন version চেক করা যাবে। এখন আপনি Version "+UpdateChecker.CURRENT_VERSION+" ব্যবহার করছেন।",
+                "The update source is not set up yet. Once the GitHub repo is created and its address is added to the app, updates can be checked here. You are on Version "+UpdateChecker.CURRENT_VERSION+"."));
             return;
         }
         Toast.makeText(this,t("Update চেক করা হচ্ছে…","Checking for updates…"),Toast.LENGTH_SHORT).show();
@@ -2338,8 +2381,8 @@ public class MainActivity extends Activity {
             }else if(UpdateChecker.isNewer(tag)){
                 maybeShowUpdateSheet();
             }else{
-                infoDialog("App Update",t("আপনি সর্বশেষ version-এই আছেন (Version 1.1)।",
-                        "You are already on the latest version (1.1)."));
+                infoDialog("App Update",t("আপনি সর্বশেষ version-এই আছেন (Version "+UpdateChecker.CURRENT_VERSION+")।",
+                        "You are already on the latest version ("+UpdateChecker.CURRENT_VERSION+")."));
             }
             render();
         }));
@@ -4164,7 +4207,7 @@ public class MainActivity extends Activity {
         LinearLayout bottom=col();
         LinearLayout.LayoutParams bp=lpW(); bp.topMargin=dp(90);
         bottom.setLayoutParams(bp);
-        TextView ver=tv("Version 1.1",12,false,MUTED);
+        TextView ver=tv("Version "+UpdateChecker.CURRENT_VERSION,12,false,MUTED);
         ver.setGravity(Gravity.CENTER);
         bottom.addView(ver);
         gap(bottom,4);
