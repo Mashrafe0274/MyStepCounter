@@ -797,6 +797,19 @@ public class Db extends SQLiteOpenHelper {
     public synchronized void markAllSeen(){
         getWritableDatabase().execSQL("UPDATE notifs SET seen=1");
     }
+    /** Delete one notification (user request 2026-12-30: old
+     *  notifications are useless, delete option needed). */
+    public synchronized void deleteNotif(long id){
+        getWritableDatabase().delete("notifs","id=?",new String[]{String.valueOf(id)});
+    }
+    /** Delete only the already-read notifications; returns rows removed. */
+    public synchronized int deleteReadNotifs(){
+        return getWritableDatabase().delete("notifs","seen=1",null);
+    }
+    /** Delete every notification; returns rows removed. */
+    public synchronized int deleteAllNotifs(){
+        return getWritableDatabase().delete("notifs",null,null);
+    }
 
     // ---------- water / sleep / food (v1.6) ----------
     public static class WaterEntry{ public long id,ts; public int ml;

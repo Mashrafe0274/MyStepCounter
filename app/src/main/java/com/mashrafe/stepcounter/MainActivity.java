@@ -2891,12 +2891,46 @@ public class MainActivity extends Activity {
             c.addView(tv(t("Goal পূরণ হলে, Badge পেলে বা নতুন Update এলে এখানে দেখাবে।",
                     "Goal, badge and update alerts will appear here."),12.5f,false,MUTED));
         }
-        boolean anyUnseen=false;
-        for(Db.Notif n:list) if(!n.seen) anyUnseen=true;
+        boolean anyUnseen=false,anySeen=false;
+        for(Db.Notif n:list){ if(n.seen) anySeen=true; else anyUnseen=true; }
         if(anyUnseen){
             Button markAll=btn(t("সব পড়া হয়েছে বলে ধরুন","Mark all as read"),false);
             markAll.setOnClickListener(v->{ Db.get(this).markAllSeen(); render(); });
             root.addView(markAll,lpW());
+            gap(root,10);
+        }
+        // Delete options (user request 2026-12-30): old notifications
+        // are useless — delete read ones, or delete everything.
+        if(anySeen){
+            Button delRead=btn(t("🗑️ পড়া নোটিফিকেশনগুলো মুছুন","🗑️ Delete read notifications"),false);
+            delRead.setOnClickListener(v->new AlertDialog.Builder(this,dialogStyle())
+                .setTitle(t("পড়া নোটিফিকেশন মুছবেন?","Delete read notifications?"))
+                .setMessage(t("পড়া হয়ে যাওয়া সব নোটিফিকেশন মুছে যাবে। না-পড়াগুলো থাকবে।",
+                        "All read notifications will be deleted. Unread ones will stay."))
+                .setPositiveButton(t("হ্যাঁ, মুছুন","Yes, delete"),(d,w)->{
+                    int n=Db.get(this).deleteReadNotifs();
+                    Toast.makeText(this,t("🗑️ "+n+"টি নোটিফিকেশন মোছা হয়েছে।",
+                            "🗑️ Deleted "+n+" notifications."),Toast.LENGTH_SHORT).show();
+                    render();
+                })
+                .setNegativeButton(t("বাতিল","Cancel"),null).show());
+            root.addView(delRead,lpW());
+            gap(root,10);
+        }
+        if(!list.isEmpty()){
+            Button delAll=btn(t("🗑️ সব নোটিফিকেশন মুছুন","🗑️ Delete all notifications"),false);
+            delAll.setOnClickListener(v->new AlertDialog.Builder(this,dialogStyle())
+                .setTitle(t("সব নোটিফিকেশন মুছবেন?","Delete all notifications?"))
+                .setMessage(t("সব নোটিফিকেশন মুছে যাবে, আর ফেরত পাওয়া যাবে না।",
+                        "All notifications will be deleted and cannot be recovered."))
+                .setPositiveButton(t("হ্যাঁ, সব মুছুন","Yes, delete all"),(d,w)->{
+                    int n=Db.get(this).deleteAllNotifs();
+                    Toast.makeText(this,t("🗑️ "+n+"টি নোটিফিকেশন মোছা হয়েছে।",
+                            "🗑️ Deleted "+n+" notifications."),Toast.LENGTH_SHORT).show();
+                    render();
+                })
+                .setNegativeButton(t("বাতিল","Cancel"),null).show());
+            root.addView(delAll,lpW());
             gap(root,10);
         }
         for(Db.Notif n:list){
@@ -2907,7 +2941,19 @@ public class MainActivity extends Activity {
             left.addView(tv(n.body,12.5f,false,MUTED));
             left.addView(tv(new SimpleDateFormat("d MMM yyyy, h:mm a",Locale.ENGLISH).format(new Date(n.ts)),11,false,MUTED));
             line.addView(left,new LinearLayout.LayoutParams(0,-2,1f));
-            if(!n.seen) line.addView(tv("●",13,true,ACCENT2));
+            if(!n.seen){ line.addView(tv("●",13,true,ACCENT2)); gapH(line,8); }
+            // Single delete: tap 🗑️ on the card (no confirm — old
+            // notifications have no value, fast cleanup wanted).
+            TextView del=tv("🗑️",16,false,Color.parseColor("#F87171"));
+            del.setContentDescription(t("এই নোটিফিকেশন মুছুন","Delete this notification"));
+            pad(del,8,8,4,8);
+            del.setOnClickListener(v->{
+                Db.get(this).deleteNotif(n.id);
+                Toast.makeText(this,t("🗑️ নোটিফিকেশন মোছা হয়েছে।",
+                        "🗑️ Notification deleted."),Toast.LENGTH_SHORT).show();
+                render();
+            });
+            line.addView(del);
             c.addView(line);
             c.setOnClickListener(v->{
                 Db.get(this).markSeen(n.id);
