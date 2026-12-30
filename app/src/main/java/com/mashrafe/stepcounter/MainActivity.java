@@ -70,7 +70,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
-        requestPerms();
+        // No permission dialogs at first open. Each permission is asked
+        // contextually, with a Bangla explanation, when its feature is enabled.
         try{ StepService.start(this); }catch(Exception ignored){}
         Reminders.scheduleAll(this);
         maybeAutoUpdateCheck();
@@ -91,6 +92,46 @@ public class MainActivity extends Activity {
             if(resumed) scheduleRefresh();
         },1000);
     }
+    boolean activityPermOk(){
+        return Build.VERSION.SDK_INT<29
+            ||checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION)
+                ==PackageManager.PERMISSION_GRANTED;
+    }
+    boolean notifPermOk(){
+        return Build.VERSION.SDK_INT<33
+            ||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                ==PackageManager.PERMISSION_GRANTED;
+    }
+    /** Friendly Bangla explanation first, then the system dialog. */
+    void explainThenRequest(String title,String body,String[] perms,int code){
+        new AlertDialog.Builder(this,R.style.DialogAnim)
+            .setTitle(title)
+            .setMessage(body)
+            .setPositiveButton(t("ঠিক আছে, চালু করুন","OK, enable"),
+                    (d,w)->requestPermissions(perms,code))
+            .setNegativeButton(t("এখন না","Not now"),null)
+            .show();
+    }
+    void enableCounting(){
+        if(activityPermOk()){
+            try{ StepService.start(this); }catch(Exception ignored){}
+            Toast.makeText(this,t("✅ Step গোনা চালু আছে।","✅ Step counting is on."),
+                    Toast.LENGTH_SHORT).show();
+            render();
+            return;
+        }
+        explainThenRequest(t("👣 Step গোনা চালু করুন","👣 Enable step counting"),
+            t("আপনার হাঁটা-দৌড়ের Step গুনতে ফোনের Physical Activity permission লাগবে। এটা শুধু Step গোনার জন্য — আপনার তথ্য ফোনেই থাকবে, কোথাও পাঠানো হবে না। পরের ধাপে ফোন জিজ্ঞেস করলে Allow চাপুন।",
+              "Counting your steps needs the Physical Activity permission. It is only for counting — your data stays on this phone. Tap Allow on the next screen."),
+            new String[]{Manifest.permission.ACTIVITY_RECOGNITION},7);
+    }
+    void enableNotifications(){
+        if(notifPermOk()) return;
+        explainThenRequest(t("🔔 Notification চালু করুন","🔔 Enable notifications"),
+            t("Goal পূরণ, Reminder আর নতুন Update-এর খবর জানাতে Notification permission লাগবে। পরের ধাপে ফোন জিজ্ঞেস করলে Allow চাপুন।",
+              "Goal, reminder and update alerts need the Notification permission. Tap Allow on the next screen."),
+            new String[]{Manifest.permission.POST_NOTIFICATIONS},8);
+    }
     private void requestPerms(){
         List<String> need=new ArrayList<>();
         if(Build.VERSION.SDK_INT>=29 && checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION)!=PackageManager.PERMISSION_GRANTED)
@@ -101,21 +142,21 @@ public class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int rc,String[] p,int[] g){
         super.onRequestPermissionsResult(rc,p,g);
-        try{ StepService.start(this); }catch(Exception ignored){}
+        boolean granted=g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED;
+        if(granted){
+            try{ StepService.start(this); }catch(Exception ignored){}
+            Toast.makeText(this,t("✅ চালু হয়েছে।","✅ Enabled."),Toast.LENGTH_SHORT).show();
+        }else if(rc==7){
+            Toast.makeText(this,t("ঠিক আছে। পরে Home থেকে \"Step গোনা চালু করুন\" চেপে আবার চেষ্টা করতে পারবেন।",
+                    "No problem. You can enable counting later from Home."),Toast.LENGTH_LONG).show();
+        }
         render();
     }
     private void maybeAutoUpdateCheck(){
-        if(!sp().getBoolean("auto_update",true)) return;
-        if(sp().getBoolean("stay_current",false)) return;
-        if(!UpdateChecker.configured()) return;
-        long last=sp().getLong("update_last_check",0);
-        if(System.currentTimeMillis()-last<12*3600_000L) return;
+        UpdateChecker.scheduleBackground(this);
+        if(!UpdateChecker.autoCheckOn(this)) return;
         UpdateChecker.check(this,(ok,tag,url,err)->{
-            if(ok && UpdateChecker.isNewer(tag)){
-                Db.get(this).addNotif(t("🔄 নতুন Update আছে","🔄 Update available"),
-                        t("Version "+tag+" এসেছে। Settings থেকে দেখুন।","Version "+tag+" is available. See Settings."));
-                handler.post(this::render);
-            }
+            if(ok && UpdateChecker.isNewer(tag)) handler.post(this::maybeShowUpdateSheet);
         });
     }
 
@@ -123,9 +164,9 @@ public class MainActivity extends Activity {
     void go(String s,String p){
         if(screen.equals(s)&&param.equals(p)) { render(); return; }
         stack.add(new String[]{screen,param});
-        screen=s; param=p; render();
+        screen=s; param=p; pendingAnim=true; render();
     }
-    void goRoot(String s){ stack.clear(); screen=s; param=""; render(); }
+    void goRoot(String s){ stack.clear(); screen=s; param=""; pendingAnim=true; render(); }
     @Override public void onBackPressed(){
         if(drawerOpen){ drawerOpen=false; render(); return; }
         if(!stack.isEmpty()){
@@ -158,6 +199,8 @@ public class MainActivity extends Activity {
     void gap(LinearLayout parent,int h){ View v=new View(this); v.setLayoutParams(lp(1,dp(h))); parent.addView(v); }
 
     boolean animOn(){ return sp().getBoolean("animation_on",true); }
+    boolean pendingAnim=true;
+    boolean animatingNow=false;
     int cardAnimIndex=0;
     LinearLayout card(LinearLayout parent){
         LinearLayout c=col();
@@ -165,7 +208,7 @@ public class MainActivity extends Activity {
         pad(c,15,14,15,14);
         LinearLayout.LayoutParams p=lpW(); p.bottomMargin=dp(11);
         parent.addView(c,p);
-        if(animOn()&&cardAnimIndex<8){
+        if(animOn()&&animatingNow&&cardAnimIndex<8){
             int delay=cardAnimIndex*45;
             c.setAlpha(0f);
             c.setTranslationY(dp(18));
@@ -346,6 +389,7 @@ public class MainActivity extends Activity {
 
     // ---------- render root ----------
     void render(){
+        animatingNow=pendingAnim; pendingAnim=false;
         cardAnimIndex=0;
         String appearance=sp().getString("appearance","dark");
         boolean systemDark=(getResources().getConfiguration().uiMode
@@ -440,19 +484,12 @@ public class MainActivity extends Activity {
             View drawer=drawerPanel();
             frame.addView(drawer);
             setContentView(frame);
-            if(animOn()){
-                dim.setAlpha(0f);
-                dim.animate().alpha(1f).setDuration(250).start();
+            if(animOn()&&animatingNow){
                 drawer.setTranslationX(-getResources().getDisplayMetrics().widthPixels*0.84f);
-                drawer.animate().translationX(0f).setDuration(300).start();
+                drawer.animate().translationX(0f).setDuration(260).start();
             }
         }else{
             setContentView(root);
-            if(animOn()&&splashDone){
-                root.setAlpha(0.4f);
-                root.setTranslationY(dp(14));
-                root.animate().alpha(1f).translationY(0f).setDuration(280).start();
-            }
         }
     }
 
@@ -462,7 +499,7 @@ public class MainActivity extends Activity {
         boolean isSettings=screen.equals("settings")||screen.equals("developer")||screen.equals("privacy");
         boolean isHome=screen.equals("home");
         if(isHome){
-            bar.addView(iconBtn("☰",0,()->{ drawerOpen=true; render(); }));
+            bar.addView(iconBtn("☰",0,()->{ drawerOpen=true; pendingAnim=true; render(); }));
             gapH(bar,6);
             ImageView logo=new ImageView(this);
             logo.setImageResource(R.drawable.ic_logo);
@@ -488,7 +525,7 @@ public class MainActivity extends Activity {
             av.setOnClickListener(v->go("profile"));
             bar.addView(av);
         }else{
-            bar.addView(iconBtn("☰",0,()->{ drawerOpen=true; render(); }));
+            bar.addView(iconBtn("☰",0,()->{ drawerOpen=true; pendingAnim=true; render(); }));
             gapH(bar,6);
             if(!stack.isEmpty()){
                 bar.addView(iconBtn("←",0,this::onBackPressed));
@@ -632,6 +669,17 @@ public class MainActivity extends Activity {
         root.addView(tv(greeting(),22,true,TEXT));
         root.addView(tv(t("আজকের Step, Goal আর সব হিসাব এক জায়গায়","Today's steps, goal and stats in one place"),13.5f,false,MUTED));
         gap(root,12);
+        if(!activityPermOk()){
+            LinearLayout enableCard=card(root);
+            enableCard.addView(tv(t("👣 Step গোনা এখনো চালু হয়নি","👣 Step counting is not on yet"),16,true,TEXT));
+            gap(enableCard,5);
+            enableCard.addView(tv(t("চালু করলেই আপনার হাঁটা-দৌড়ের Step গোনা শুরু হবে। তথ্য শুধু এই ফোনেই থাকবে।",
+                    "Turn it on to start counting your steps. Data stays only on this phone."),12.5f,false,MUTED));
+            gap(enableCard,10);
+            Button enableBtn=btn(t("👣 Step গোনা চালু করুন","👣 Enable step counting"),true);
+            enableBtn.setOnClickListener(v->enableCounting());
+            enableCard.addView(enableBtn,lpW());
+        }
 
         LinearLayout c=card(root);
         LinearLayout head=row();
@@ -1239,14 +1287,18 @@ public class MainActivity extends Activity {
                 if(!v.isEmpty()){ sp().edit().putString("name",v).apply(); render(); }
             }));
         settingRow(e,"📏","Height",t("Distance হিসাবের জন্য","For distance calculation"),
-            String.format(Locale.US,"%.0f cm",Prefs.heightCm(this)),()->
+            sp().getBoolean("height_set",false)
+                ?String.format(Locale.US,"%.0f cm",Prefs.heightCm(this))
+                :t("বসানো হয়নি","Not set"),()->
             inputDialog("Height (cm)",String.valueOf((int)Prefs.heightCm(this)),true,v->{
-                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).apply(); render(); } }catch(Exception ignored){}
+                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).putBoolean("height_set",true).apply(); render(); } }catch(Exception ignored){}
             }));
         settingRow(e,"⚖️","Weight",t("Calories হিসাবের জন্য","For calories calculation"),
-            String.format(Locale.US,"%.0f kg",Prefs.weightKg(this)),()->
+            sp().getBoolean("weight_set",false)
+                ?String.format(Locale.US,"%.0f kg",Prefs.weightKg(this))
+                :t("বসানো হয়নি","Not set"),()->
             inputDialog("Weight (kg)",String.valueOf((int)Prefs.weightKg(this)),true,v->{
-                try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).apply(); render(); } }catch(Exception ignored){}
+                try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).putBoolean("weight_set",true).apply(); render(); } }catch(Exception ignored){}
             }));
         settingRow(e,"🎯","Daily Goal","",fmtInt(Prefs.goal(this))+" Steps",()->
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
@@ -1289,6 +1341,15 @@ public class MainActivity extends Activity {
         gap(c,6);
         float h=Prefs.heightCm(this), w=Prefs.weightKg(this);
         int age=sp().getInt("age",0);
+        if(!sp().getBoolean("height_set",false)||!sp().getBoolean("weight_set",false)){
+            c.addView(tv(t("BMI ও BMR দেখতে উপরে আপনার আসল Height আর Weight বসান।",
+                    "Enter your real Height and Weight above to see BMI and BMR."),13,true,TEXT));
+            gap(c,10);
+            Button wl2=btn(t("⚖️ ওজনের হিসাব (Weight Log)","⚖️ Weight Log"),false);
+            wl2.setOnClickListener(v->go("weightlog"));
+            c.addView(wl2,lpW());
+            return;
+        }
         String sex=sp().getString("sex","");
         double bmi=w/Math.pow(h/100.0,2);
         String cat=bmi<18.5?t("কম ওজন","Underweight"):bmi<25?t("স্বাভাবিক","Normal")
@@ -1380,7 +1441,7 @@ public class MainActivity extends Activity {
                     float kg=Float.parseFloat(val);
                     if(kg>20&&kg<300){
                         Db.get(this).addWeight(kg);
-                        sp().edit().putFloat("weight",kg).apply();
+                        sp().edit().putFloat("weight",kg).putBoolean("weight_set",true).apply();
                         Toast.makeText(this,t("✅ ওজন সেভ হয়েছে। BMI/BMR হালনাগাদ হয়েছে।",
                                 "✅ Weight saved. BMI/BMR updated."),Toast.LENGTH_SHORT).show();
                         render();
@@ -1849,7 +1910,7 @@ public class MainActivity extends Activity {
         tag.setGravity(Gravity.CENTER);
         c.addView(tag);
         gap(c,7);
-        c.addView(pill("Version 1.0 (Build 1)"));
+        c.addView(pill("Version 1.1 (Build 2)"));
         LinearLayout d=card(root);
         d.addView(tv(t("এই অ্যাপ কী করে","What this app does"),17,true,TEXT));
         gap(d,6);
@@ -1899,7 +1960,7 @@ public class MainActivity extends Activity {
         name.setTypeface(Typeface.SERIF,Typeface.BOLD);
         names.addView(name);
         gap(names,5);
-        names.addView(pill("👣 My Step Counter • v1.0"));
+        names.addView(pill("👣 My Step Counter • v1.1"));
         head.addView(names,new LinearLayout.LayoutParams(0,-2,1f));
         c.addView(head);
         gap(c,11);
@@ -2173,7 +2234,8 @@ public class MainActivity extends Activity {
             t("চালু থাকলে অ্যাপ খোলার সময় নিজে থেকে নতুন version খুঁজবে।",
               "When on, the app looks for a new version when opened."),
             sp().getBoolean("auto_update",true),()->{
-                sp().edit().putBoolean("auto_update",!sp().getBoolean("auto_update",true)).apply(); render();
+                sp().edit().putBoolean("auto_update",!sp().getBoolean("auto_update",true)).apply();
+                UpdateChecker.scheduleBackground(this); render();
             });
         settingRow(u,"✋",t("এই Version-এই থাকুন","Stay on this version"),
             sp().getBoolean("stay_current",false)
@@ -2193,8 +2255,8 @@ public class MainActivity extends Activity {
         settingRow(pa,"ℹ️","About",t("অ্যাপটা কী কাজে লাগে","What this app is for"),
             expandAbout?"▾":"▸",()->{ expandAbout=!expandAbout; render(); });
         if(expandAbout){
-            pa.addView(tv(t("My Step Counter Version 1.0 — প্রতিদিনের Steps, Distance, Calories, Goal, Streak আর Records হিসাব করে, সম্পূর্ণ offline।",
-                    "My Step Counter Version 1.0 — daily steps, distance, calories, goal, streak and records, fully offline."),12.5f,false,MUTED));
+            pa.addView(tv(t("My Step Counter Version 1.1 — প্রতিদিনের Steps, Distance, Calories, Goal, Streak আর Records হিসাব করে, সম্পূর্ণ offline।",
+                    "My Step Counter Version 1.1 — daily steps, distance, calories, goal, streak and records, fully offline."),12.5f,false,MUTED));
             gap(pa,6);
         }
         settingRow(pa,"📄",t("Privacy Policy (পুরোটা পড়ুন)","Privacy Policy (read in full)"),"","",()->go("privacy"));
@@ -2213,8 +2275,8 @@ public class MainActivity extends Activity {
     void doUpdateCheck(){
         if(!UpdateChecker.configured()){
             infoDialog("App Update",t(
-                "Update-এর ঠিকানা এখনো বসানো হয়নি। GitHub repo তৈরি করে অ্যাপে তার ঠিকানা বসালেই এখান থেকে নতুন version চেক করা যাবে। এখন আপনি Version 1.0 ব্যবহার করছেন।",
-                "The update source is not set up yet. Once the GitHub repo is created and its address is added to the app, updates can be checked here. You are on Version 1.0."));
+                "Update-এর ঠিকানা এখনো বসানো হয়নি। GitHub repo তৈরি করে অ্যাপে তার ঠিকানা বসালেই এখান থেকে নতুন version চেক করা যাবে। এখন আপনি Version 1.1 ব্যবহার করছেন।",
+                "The update source is not set up yet. Once the GitHub repo is created and its address is added to the app, updates can be checked here. You are on Version 1.1."));
             return;
         }
         Toast.makeText(this,t("Update চেক করা হচ্ছে…","Checking for updates…"),Toast.LENGTH_SHORT).show();
@@ -2223,17 +2285,10 @@ public class MainActivity extends Activity {
                 infoDialog("App Update",t("Update চেক করা যায়নি। Internet চালু আছে কিনা দেখে আবার চেষ্টা করুন।",
                         "Could not check for updates. Check your internet and try again."));
             }else if(UpdateChecker.isNewer(tag)){
-                Db.get(this).addNotif(t("🔄 নতুন Update আছে","🔄 Update available"),
-                        t("Version "+tag+" এসেছে।","Version "+tag+" is available."));
-                new AlertDialog.Builder(this,R.style.DialogAnim).setTitle(t("নতুন Update আছে!","Update available!"))
-                    .setMessage(t("Version "+tag+" এসেছে। এখন ডাউনলোড করবেন?","Version "+tag+" is available. Download now?"))
-                    .setPositiveButton(t("ডাউনলোড করুন","Download"),(d,w)->{
-                        try{ startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))); }catch(Exception ignored){}
-                    })
-                    .setNegativeButton(t("পরে","Later"),null).show();
+                maybeShowUpdateSheet();
             }else{
-                infoDialog("App Update",t("আপনি সর্বশেষ version-এই আছেন (Version 1.0)।",
-                        "You are already on the latest version (1.0)."));
+                infoDialog("App Update",t("আপনি সর্বশেষ version-এই আছেন (Version 1.1)।",
+                        "You are already on the latest version (1.1)."));
             }
             render();
         }));
@@ -2528,7 +2583,7 @@ public class MainActivity extends Activity {
         gap(header,14);
         LinearLayout searchRow=row();
         EditText et=new EditText(this);
-        et.setHint(t("কী খুঁজছেন? যেমন: Backup","What are you looking for? e.g. Backup"));
+        et.setHint(t("খুঁজুন… যেমন Backup","Search… e.g. Backup"));
         et.setTextColor(TEXT); et.setHintTextColor(MUTED); et.setTextSize(ts(15));
         et.setBackground(roundBg(CARD,BORDER,999));
         pad(et,14,9,14,9);
@@ -2595,7 +2650,7 @@ public class MainActivity extends Activity {
             panel.addView(line);
         }
         gap(panel,8);
-        TextView foot=tv("My Step Counter v1.0 • "+t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy"),11,false,MUTED);
+        TextView foot=tv("My Step Counter v1.1 • "+t("হাঁটো প্রতিদিন, সুস্থ থাকো","Walk daily, stay healthy"),11,false,MUTED);
         foot.setGravity(Gravity.CENTER);
         panel.addView(foot);
         return outer;
@@ -2666,6 +2721,7 @@ public class MainActivity extends Activity {
             t("প্রতিদিন নির্দিষ্ট সময়ে হাঁটতে মনে করিয়ে দেবে।","A daily nudge to go for a walk."),
             walkOn,()->{
                 sp().edit().putBoolean("rem_walk_on",!walkOn).apply();
+                if(!walkOn) enableNotifications();
                 Reminders.scheduleAll(this); render();
             });
         settingRow(c,"🕐",t("হাঁটার সময়","Walk time"),"",timeLabel(wh,wm),()->
@@ -2681,6 +2737,7 @@ public class MainActivity extends Activity {
               "An evening nudge if your goal is not met yet. Silent if already done."),
             goalOn,()->{
                 sp().edit().putBoolean("rem_goal_on",!goalOn).apply();
+                if(!goalOn) enableNotifications();
                 Reminders.scheduleAll(this); render();
             });
         settingRow(c,"🕐",t("Goal Reminder-এর সময়","Goal reminder time"),"",timeLabel(gh,gm),()->
@@ -2695,6 +2752,7 @@ public class MainActivity extends Activity {
             t("প্রতিদিন নির্দিষ্ট সময়ে দৌড়াতে মনে করিয়ে দেবে।","A daily nudge for your run."),
             runOn,()->{
                 sp().edit().putBoolean("rem_run_on",!runOn).apply();
+                if(!runOn) enableNotifications();
                 Reminders.scheduleAll(this); render();
             });
         settingRow(c,"🕐",t("Run-এর সময়","Run time"),"",timeLabel(rh,rm),()->
@@ -3074,9 +3132,10 @@ public class MainActivity extends Activity {
                     render();
                 }));
             }));
+        cityBtn.setSingleLine(true);
         btnRow.addView(cityBtn,new LinearLayout.LayoutParams(0,-2,1f));
         gapH(btnRow,8);
-        Button locBtn=btn(t("📍 আমার Location","📍 My location"),false);
+        Button locBtn=btn(t("📍 Location","📍 Location"),false);
         locBtn.setOnClickListener(v->{
             if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                     !=PackageManager.PERMISSION_GRANTED){
@@ -3084,6 +3143,9 @@ public class MainActivity extends Activity {
                         Manifest.permission.ACCESS_COARSE_LOCATION},9);
             }else fetchWeather(true);
         });
+        locBtn.setSingleLine(true);
+        locBtn.setTextSize(ts(13));
+        cityBtn.setTextSize(ts(13));
         btnRow.addView(locBtn,new LinearLayout.LayoutParams(0,-2,1f));
         c.addView(btnRow,lpW());
     }
@@ -4043,7 +4105,7 @@ public class MainActivity extends Activity {
         LinearLayout bottom=col();
         LinearLayout.LayoutParams bp=lpW(); bp.topMargin=dp(90);
         bottom.setLayoutParams(bp);
-        TextView ver=tv("Version 1.0",12,false,MUTED);
+        TextView ver=tv("Version 1.1",12,false,MUTED);
         ver.setGravity(Gravity.CENTER);
         bottom.addView(ver);
         gap(bottom,4);
@@ -4079,11 +4141,9 @@ public class MainActivity extends Activity {
             sp().edit().putBoolean("setup_done",true).apply();
             if(screen.equals("setup")) screen="home";
         }
+        pendingAnim=true;
         render();
-        View decor=getWindow().getDecorView();
-        decor.setAlpha(0.35f);
-        decor.setTranslationY(dp(16));
-        decor.animate().alpha(1f).translationY(0f).setDuration(360).start();
+        handler.postDelayed(this::maybeShowUpdateSheet,450);
     }
     void screenSetup(LinearLayout root){
         LinearLayout c=card(root);
@@ -4097,11 +4157,11 @@ public class MainActivity extends Activity {
             }));
         settingRow(c,"📏","Height","cm",String.valueOf((int)Prefs.heightCm(this)),()->
             inputDialog("Height (cm)",String.valueOf((int)Prefs.heightCm(this)),true,v->{
-                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).apply(); render(); } }catch(Exception ignored){}
+                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).putBoolean("height_set",true).apply(); render(); } }catch(Exception ignored){}
             }));
         settingRow(c,"⚖️","Weight","kg",String.valueOf((int)Prefs.weightKg(this)),()->
             inputDialog("Weight (kg)",String.valueOf((int)Prefs.weightKg(this)),true,v->{
-                try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).apply(); render(); } }catch(Exception ignored){}
+                try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).putBoolean("weight_set",true).apply(); render(); } }catch(Exception ignored){}
             }));
         settingRow(c,"🎂",t("বয়স (Age)","Age"),"",
             sp().getInt("age",0)>0?bnNum(String.valueOf(sp().getInt("age",0))):t("বসানো হয়নি","Not set"),()->
@@ -4120,8 +4180,8 @@ public class MainActivity extends Activity {
                 try{ int g=Integer.parseInt(v); if(g>=1000&&g<=100000){ sp().edit().putInt("goal",g).apply(); render(); } }catch(Exception ignored){}
             }));
         gap(c,12);
-        Button permBtn=btn(t("🔐 Permission দিন (Step গোনার জন্য)","🔐 Allow permissions (for counting)"),false);
-        permBtn.setOnClickListener(v->requestPerms());
+        Button permBtn=btn(t("👣 Step গোনা চালু করুন (ইচ্ছে হলে)","👣 Enable step counting (optional)"),false);
+        permBtn.setOnClickListener(v->enableCounting());
         c.addView(permBtn,lpW());
         gap(c,10);
         Button done=btn(t("✅ শুরু করুন","✅ Get Started"),true);
@@ -4137,6 +4197,225 @@ public class MainActivity extends Activity {
             go("home");
         });
         c.addView(skip,lpW());
+    }
+
+    // ---------- UPDATE BOTTOM SHEET ----------
+    boolean updateSheetShowing=false;
+    void maybeShowUpdateSheet(){
+        if(updateSheetShowing||!splashDone) return;
+        String pending=sp().getString("pending_version","");
+        if(pending.isEmpty()||!UpdateChecker.isNewer(pending)) return;
+        if(sp().getBoolean("stay_current",false)) return;
+        showUpdateSheet(pending);
+    }
+    java.util.List<String> parseChangelog(String body){
+        java.util.List<String> items=new ArrayList<>();
+        if(body!=null){
+            for(String raw:body.split("\n")){
+                String line=raw.trim();
+                if(line.isEmpty()||line.startsWith("#")) continue;
+                line=line.replaceFirst("^[-*•]\\s*","")
+                         .replaceFirst("^\\d+[.)]\\s*","");
+                line=line.replace("**","").trim();
+                if(!line.isEmpty()) items.add(line);
+                if(items.size()>=12) break;
+            }
+        }
+        if(items.isEmpty())
+            items.add(t("নতুন version-এ উন্নতি ও সমস্যা ঠিক করা হয়েছে।",
+                    "Improvements and fixes in the new version."));
+        return items;
+    }
+    void showUpdateSheet(String version){
+        updateSheetShowing=true;
+        android.app.Dialog dialog=new android.app.Dialog(this,R.style.DialogAnim);
+        LinearLayout sheet=col();
+        sheet.setBackground(roundBg(CARD,BORDER,24));
+        pad(sheet,20,18,20,18);
+        TextView ver=tv(version.startsWith("v")||version.startsWith("V")?version:"v"+version,
+                26,true,ACCENT2);
+        ver.setGravity(Gravity.CENTER);
+        sheet.addView(ver);
+        gap(sheet,4);
+        TextView head=tv("What Is New In This Version",17,true,TEXT);
+        head.setGravity(Gravity.CENTER);
+        sheet.addView(head);
+        gap(sheet,14);
+        java.util.List<String> items=parseChangelog(sp().getString("pending_changelog",""));
+        for(int i=0;i<items.size();i++){
+            LinearLayout line=row();
+            LinearLayout.LayoutParams p=lpW(); p.bottomMargin=dp(8);
+            line.setLayoutParams(p);
+            line.addView(tv((i+1)+".",14,true,ACCENT2),new LinearLayout.LayoutParams(dp(30),-2));
+            line.addView(tv(items.get(i),14,false,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
+            sheet.addView(line);
+        }
+        // download progress (hidden until Update tapped)
+        LinearLayout progressBox=col();
+        progressBox.setVisibility(View.GONE);
+        gap(sheet,6);
+        TextView progressLabel=tv("",13,true,TEXT);
+        progressBox.addView(progressLabel);
+        gap(progressBox,6);
+        android.widget.ProgressBar bar=new android.widget.ProgressBar(
+                this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        progressBox.addView(bar,lpW());
+        sheet.addView(progressBox);
+        gap(sheet,14);
+        LinearLayout btnRow=row();
+        Button later=btn(t("পরে","Later"),false);
+        later.setOnClickListener(v->dialog.dismiss());
+        btnRow.addView(later,new LinearLayout.LayoutParams(0,-2,1f));
+        gapH(btnRow,10);
+        Button update=btn(t("⬇️ Update করুন","⬇️ Update"),true);
+        btnRow.addView(update,new LinearLayout.LayoutParams(0,-2,1f));
+        sheet.addView(btnRow,lpW());
+        update.setOnClickListener(v->{
+            String apkUrl=sp().getString("pending_apk_url","");
+            if(apkUrl.isEmpty()){
+                Toast.makeText(this,t("এই Release-এ APK ফাইল পাওয়া যায়নি।",
+                        "No APK file in this release."),Toast.LENGTH_LONG).show();
+                return;
+            }
+            update.setEnabled(false); later.setEnabled(false);
+            progressBox.setVisibility(View.VISIBLE);
+            downloadAndInstall(apkUrl,bar,progressLabel,dialog,update,later);
+        });
+        dialog.setContentView(sheet);
+        dialog.setOnDismissListener(d->updateSheetShowing=false);
+        android.view.Window win=dialog.getWindow();
+        if(win!=null){
+            win.setGravity(Gravity.BOTTOM);
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                    android.graphics.Color.TRANSPARENT));
+        }
+        dialog.show();
+    }
+    void downloadAndInstall(String apkUrl,android.widget.ProgressBar bar,
+                            TextView label,android.app.Dialog dialog,
+                            Button update,Button later){
+        new Thread(()->{
+            try{
+                java.io.File out=new java.io.File(getCacheDir(),"update.apk");
+                java.net.HttpURLConnection con=(java.net.HttpURLConnection)
+                        new java.net.URL(apkUrl).openConnection();
+                con.setConnectTimeout(15000); con.setReadTimeout(30000);
+                con.setRequestProperty("User-Agent","MyStepCounter/"+UpdateChecker.CURRENT_VERSION);
+                con.setInstanceFollowRedirects(true);
+                if(con.getResponseCode()!=200) throw new Exception("HTTP "+con.getResponseCode());
+                long total=con.getContentLengthLong();
+                long done=0;
+                try(java.io.InputStream in=con.getInputStream();
+                    java.io.FileOutputStream fos=new java.io.FileOutputStream(out)){
+                    byte[] buf=new byte[16384]; int n;
+                    while((n=in.read(buf))>0){
+                        fos.write(buf,0,n); done+=n;
+                        final long d=done;
+                        handler.post(()->{
+                            if(total>0){
+                                int pct=(int)(d*100/total);
+                                bar.setProgress(pct);
+                                label.setText(t("Download হচ্ছে… ","Downloading… ")+pct+"%");
+                            }else{
+                                label.setText(t("Download হচ্ছে… ","Downloading… ")
+                                        +(d/1024)+" KB");
+                            }
+                        });
+                    }
+                }
+                handler.post(()->{
+                    label.setText(t("যাচাই করা হচ্ছে…","Verifying…"));
+                    String error=verifyApk(out);
+                    if(error!=null){
+                        label.setText("❌ "+error);
+                        update.setEnabled(true); later.setEnabled(true);
+                        Toast.makeText(this,error,Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    label.setText(t("✅ যাচাই ঠিক আছে। Install হচ্ছে…",
+                            "✅ Verified. Installing…"));
+                    installApk(out);
+                });
+            }catch(Exception e){
+                handler.post(()->{
+                    label.setText(t("❌ Download হয়নি। Internet দেখে আবার চেষ্টা করুন।",
+                            "❌ Download failed. Check internet and retry."));
+                    update.setEnabled(true); later.setEnabled(true);
+                });
+            }
+        }).start();
+    }
+    /** Returns Bangla error reason, or null if the APK is safe to install. */
+    String verifyApk(java.io.File file){
+        try{
+            android.content.pm.PackageInfo archive=getPackageManager()
+                    .getPackageArchiveInfo(file.getAbsolutePath(),
+                            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+            if(archive==null)
+                return t("ফাইলটি ঠিক নেই (নষ্ট বা অসম্পূর্ণ)। Install করা হবে না।",
+                        "The file is invalid/corrupt. Not installing.");
+            if(!getPackageName().equals(archive.packageName))
+                return t("এটি অন্য অ্যাপের ফাইল। Install করা হবে না।",
+                        "This file is for a different app. Not installing.");
+            android.content.pm.PackageInfo installed=getPackageManager()
+                    .getPackageInfo(getPackageName(),
+                            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+            long newCode=archive.getLongVersionCode();
+            long curCode=installed.getLongVersionCode();
+            if(newCode<=curCode)
+                return t("এই version নতুন নয়। Install করা হবে না।",
+                        "This version is not newer. Not installing.");
+            java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
+            java.util.Set<String> newSigs=new java.util.HashSet<>();
+            if(archive.signingInfo!=null)
+                for(android.content.pm.Signature sig:archive.signingInfo.getApkContentsSigners())
+                    newSigs.add(android.util.Base64.encodeToString(
+                            md.digest(sig.toByteArray()),android.util.Base64.NO_WRAP));
+            java.util.Set<String> curSigs=new java.util.HashSet<>();
+            if(installed.signingInfo!=null)
+                for(android.content.pm.Signature sig:installed.signingInfo.getApkContentsSigners())
+                    curSigs.add(android.util.Base64.encodeToString(
+                            md.digest(sig.toByteArray()),android.util.Base64.NO_WRAP));
+            if(newSigs.isEmpty()||!newSigs.equals(curSigs))
+                return t("ফাইলটির Signature মিলছে না — নিরাপদ নয়। Install করা হবে না।",
+                        "Signature does not match — not safe. Not installing.");
+            return null;
+        }catch(Exception e){
+            return t("ফাইল যাচাই করা যায়নি। Install করা হবে না।",
+                    "Could not verify the file. Not installing.");
+        }
+    }
+    void installApk(java.io.File file){
+        try{
+            android.content.pm.PackageInstaller installer=
+                    getPackageManager().getPackageInstaller();
+            android.content.pm.PackageInstaller.SessionParams params=
+                    new android.content.pm.PackageInstaller.SessionParams(
+                            android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(getPackageName());
+            int sessionId=installer.createSession(params);
+            android.content.pm.PackageInstaller.Session session=
+                    installer.openSession(sessionId);
+            try(java.io.InputStream in=new java.io.FileInputStream(file);
+                java.io.OutputStream out=session.openWrite("update.apk",0,file.length())){
+                byte[] buf=new byte[16384]; int n;
+                while((n=in.read(buf))>0) out.write(buf,0,n);
+                session.fsync(out);
+            }
+            Intent intent=new Intent(this,InstallReceiver.class);
+            android.app.PendingIntent pi=android.app.PendingIntent.getBroadcast(
+                    this,sessionId,intent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                            |android.app.PendingIntent.FLAG_MUTABLE);
+            session.commit(pi.getIntentSender());
+            session.close();
+        }catch(Exception e){
+            Toast.makeText(this,t("Install শুরু করা যায়নি: ","Could not start install: ")
+                    +e.getMessage(),Toast.LENGTH_LONG).show();
+        }
     }
 
 }

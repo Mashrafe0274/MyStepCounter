@@ -13,6 +13,7 @@ public class BootReceiver extends BroadcastReceiver {
             try{ StepService.start(c); }catch(Exception ignored){}
             StepWidget.updateAll(c);
             Reminders.scheduleAll(c);
+            UpdateChecker.scheduleBackground(c);
         }
     }
 }
