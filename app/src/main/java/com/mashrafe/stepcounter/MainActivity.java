@@ -3127,7 +3127,11 @@ public class MainActivity extends Activity {
     }
 
     /** All-features guide (user 2026-12-30): what the app can do, in
-     *  simple Bangla/English, grouped. Reached from Settings + About. */
+     *  simple Bangla/English. Reached from Settings + About.
+     *  Two columns side by side (v2.5): everyday Basic features on the
+     *  left, Advanced extras on the right. The app has no premium/paid
+     *  tier — every feature in both columns is free and unlocked, and
+     *  the page says so plainly instead of implying a paywall. */
     void screenFeatures(LinearLayout root){
         String[][][] groups={
           {{"👣 Step গোনা","👣 Step counting"},
@@ -3160,14 +3164,55 @@ public class MainActivity extends Activity {
            {"বাংলা/English ভাষা, Dark/Mid/Light theme, লেখার আকার, রঙ — নিজের মতো সাজাতে পারবেন। Search দিয়ে অ্যাপের সবকিছু খুঁজে পাবেন।",
             "Bangla/English, dark/mid/light themes, text size and colours. Search finds everything in the app."}},
         };
-        for(String[][] g:groups){
-            LinearLayout c=card(root);
-            c.addView(tv(t(g[0][0],g[0][1]),16,true,TEXT));
-            for(int i=1;i<g.length;i++){
-                gap(c,6);
-                c.addView(tv("• "+t(g[i][0],g[i][1]),12.5f,false,MUTED));
-            }
+        // Which column each group belongs to, same order as groups[]:
+        // Basic = everyday core (counting, goal, privacy, personalise);
+        // Advanced = deeper tools (graphs/records, sessions, health
+        // logging, reminders/widget, backup/update). Nothing is removed
+        // or locked — both columns are fully free.
+        boolean[] basic={true,true,false,false,false,false,false,true,true};
+
+        LinearLayout intro=card(root);
+        intro.addView(tv(t("🌟 সব Feature-ই ফ্রি","🌟 Every feature is free"),16,true,TEXT));
+        gap(intro,5);
+        intro.addView(tv(t("এই অ্যাপে কোনো Premium বা টাকা দিয়ে কেনার কিছু নেই — কোনো Feature বন্ধ বা লক করা নেই। বামে প্রতিদিনের সাধারণ (Basic) Feature, ডানে বাড়তি বিশেষ (Advanced) Feature — দুই দিকের সবই সবার জন্য খোলা।",
+                "There is no Premium or anything to buy in this app — nothing is locked. Everyday Basic features are on the left, extra Advanced features on the right, and both sides are open to everyone."),12.5f,false,MUTED));
+
+        LinearLayout cols=row();
+        cols.setGravity(Gravity.TOP);
+        LinearLayout[] columns=new LinearLayout[2];
+        String[][] heads={
+            {"✅ সাধারণ\nBasic","✅ Basic\nEveryday"},
+            {"⭐ বিশেষ\nAdvanced","⭐ Advanced\nExtras"}};
+        for(int side=0;side<2;side++){
+            LinearLayout column=col();
+            TextView head=tv(t(heads[side][0],heads[side][1]),14.5f,true,
+                    side==0?TEXT:Color.parseColor("#052E16"));
+            head.setGravity(Gravity.CENTER);
+            head.setBackground(roundBg(side==0?CARD:ACCENT,side==0?BORDER:ACCENT,16));
+            pad(head,8,10,8,10);
+            LinearLayout.LayoutParams hp=lpW(); hp.bottomMargin=dp(9);
+            column.addView(head,hp);
+            columns[side]=column;
+            if(side==1) gapH(cols,9);
+            cols.addView(column,new LinearLayout.LayoutParams(0,-2,1f));
         }
+        for(int gi=0;gi<groups.length;gi++){
+            String[][] g=groups[gi];
+            LinearLayout c=col();
+            c.setBackground(roundBg(CARD,BORDER,16));
+            pad(c,11,11,11,11);
+            LinearLayout.LayoutParams cp=lpW(); cp.bottomMargin=dp(9);
+            // Titles/bullets wrap in full — no maxLines or ellipsize, so
+            // nothing is cut off however narrow the column or large the
+            // user's text-size setting; the page simply scrolls taller.
+            c.addView(tv(t(g[0][0],g[0][1]),13.5f,true,TEXT));
+            for(int i=1;i<g.length;i++){
+                gap(c,5);
+                c.addView(tv("• "+t(g[i][0],g[i][1]),11.5f,false,MUTED));
+            }
+            columns[basic[gi]?0:1].addView(c,cp);
+        }
+        root.addView(cols,lpW());
     }
     void screenPrivacy(LinearLayout root){
         LinearLayout c=card(root);
