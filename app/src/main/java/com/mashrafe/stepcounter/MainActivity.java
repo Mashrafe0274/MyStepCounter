@@ -1984,6 +1984,9 @@ public class MainActivity extends Activity {
              "permission অনুমতি battery ব্যাটারি autostart","permissions",""},
             {"screen","❓","Help",t("কীভাবে কাজ করে","How it works"),
              "help সাহায্য faq প্রশ্ন how কাজ","help",""},
+            {"screen","✉️",t("যোগাযোগ / Bug Report","Contact / Bug Report"),
+             t("সমস্যা পেলে Email করে জানান","Email us if you find a problem"),
+             "bug report যোগাযোগ email ইমেইল contact সমস্যা জানান","help",""},
             {"settings","🌐","Language",t("ভাষা বেছে নিন","Choose language"),
              "language ভাষা বাংলা bangla english ইংরেজি","settings",""},
             {"settings","🎨","Appearance",t("Dark / Mid / Light / System","Dark / Mid / Light / System"),
@@ -2411,6 +2414,10 @@ public class MainActivity extends Activity {
         Button priv=btn("🔒 Privacy Policy",false);
         priv.setOnClickListener(v->go("privacy"));
         d.addView(priv,lpW());
+        gap(d,8);
+        Button contact=btn(t("✉️ যোগাযোগ / Bug Report","✉️ Contact / Bug Report"),false);
+        contact.setOnClickListener(v->contactBugReport());
+        d.addView(contact,lpW());
     }
     void screenPrivacy(LinearLayout root){
         LinearLayout c=card(root);
@@ -2427,7 +2434,8 @@ public class MainActivity extends Activity {
              t("• Physical Activity: Step গোনার জন্য।\n• Notifications: Goal পূরণের খবর আর Live Steps দেখানোর জন্য।\n• Foreground Service: অ্যাপ বন্ধ থাকলেও গোনা চালু রাখতে।\n• Boot Completed: ফোন restart-এর পর গোনা আবার শুরু করতে।\n• Vibration: Goal পূরণ হলে জানাতে।\n• Battery Optimization ছাড়: কিছু ফোন যাতে অ্যাপ বন্ধ করে Step মিস না করে।\n• Internet: Update চেক, আবহাওয়া আর Map-এর ছবির জন্য।\n• Location: শুধু আপনি GPS Route/আবহাওয়া চালু করলে।",
                "• Physical Activity: to count steps.\n• Notifications: goal alerts and live steps.\n• Foreground Service: keep counting with the app closed.\n• Boot Completed: restart counting after reboot.\n• Vibration: goal-reached alert.\n• Battery exemption: stop some phones killing counting.\n• Internet: update check, weather, map tiles.\n• Location: only if you enable GPS route/weather.")},
             {t("যোগাযোগ","Contact"),
-             t("কোনো প্রশ্ন থাকলে Developer Info স্ক্রিন দেখুন।","See the Developer Info screen for contact details.")},
+             t("কোনো সমস্যা বা প্রশ্ন থাকলে Help বা Settings থেকে \"যোগাযোগ / Bug Report\"-এ চাপ দিয়ে Email করুন: whyitworks.science@gmail.com",
+               "For any problem or question, tap \"Contact / Bug Report\" in Help or Settings to email: whyitworks.science@gmail.com")},
         };
         for(String[] s:secs){
             c.addView(tv(s[0],14,true,ACCENT2));
@@ -2753,6 +2761,9 @@ public class MainActivity extends Activity {
         }
         settingRow(pa,"📄",t("Privacy Policy (পুরোটা পড়ুন)","Privacy Policy (read in full)"),"","",()->go("privacy"));
         settingRow(pa,"👨‍💻","Developer Info",t("কার তৈরি এই অ্যাপ","Who built this app"),"",()->go("developer"));
+        settingRow(pa,"✉️",t("যোগাযোগ / Bug Report","Contact / Bug Report"),
+            t("সমস্যা পেলে Email করে জানান","Email us if you find a problem"),
+            "",this::contactBugReport);
     }
     void stayDialog(){
         boolean stay=sp().getBoolean("stay_current",false);
@@ -3474,6 +3485,56 @@ public class MainActivity extends Activity {
         parent.addView(line);
     }
 
+    // ---------- CONTACT / BUG REPORT ----------
+    static final String CONTACT_EMAIL="whyitworks.science@gmail.com";
+    void contactBugReport(){
+        String version=UpdateChecker.currentVersion(this);
+        String subject="My Step Counter — Bug Report (Version "+version+")";
+        String body=t(
+            "আসসালামু আলাইকুম,\n\n"
+            +"সমস্যাটা কী:\n"
+            +"কোন স্ক্রিনে:\n"
+            +"কখন হয়:\n"
+            +"(সম্ভব হলে screenshot যোগ করুন)\n\n"
+            +"— — —\n"
+            +"App Version: "+version+"\n"
+            +"Android Version: "+Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")\n"
+            +"Phone Model: "+Build.MANUFACTURER+" "+Build.MODEL+"\n",
+            "Hello,\n\n"
+            +"What is the problem:\n"
+            +"Which screen:\n"
+            +"When does it happen:\n"
+            +"(Please attach a screenshot if possible)\n\n"
+            +"— — —\n"
+            +"App Version: "+version+"\n"
+            +"Android Version: "+Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")\n"
+            +"Phone Model: "+Build.MANUFACTURER+" "+Build.MODEL+"\n");
+        Intent mail=new Intent(Intent.ACTION_SENDTO,
+                Uri.parse("mailto:"+CONTACT_EMAIL));
+        mail.putExtra(Intent.EXTRA_SUBJECT,subject);
+        mail.putExtra(Intent.EXTRA_TEXT,body);
+        try{
+            startActivity(mail);
+        }catch(Exception e){
+            // No email app: show the address with a copy button.
+            new AlertDialog.Builder(this,dialogStyle())
+                .setTitle(t("যোগাযোগ / Bug Report","Contact / Bug Report"))
+                .setMessage(t("ফোনে কোনো Email অ্যাপ পাওয়া যায়নি। এই ঠিকানায় নিজে Email পাঠান:\n\n",
+                        "No email app was found on this phone. Please email this address:\n\n")
+                        +CONTACT_EMAIL)
+                .setPositiveButton(t("ঠিকানা Copy করুন","Copy address"),(d,w)->{
+                    android.content.ClipboardManager cm=(android.content.ClipboardManager)
+                            getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                            "Contact email",CONTACT_EMAIL));
+                    Toast.makeText(this,t("✅ Email ঠিকানা Copy হয়েছে।","✅ Email address copied."),
+                            Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(t("বন্ধ করুন","Close"),null)
+                .show();
+        }
+    }
+
     // ---------- HELP ----------
     void screenHelp(LinearLayout root){
         String[][] faqs={
@@ -3505,6 +3566,10 @@ public class MainActivity extends Activity {
             gap(c,5);
             c.addView(tv(f[1],12.5f,false,MUTED));
         }
+        LinearLayout contact=card(root);
+        settingRow(contact,"✉️",t("যোগাযোগ / Bug Report","Contact / Bug Report"),
+            t("সমস্যা পেলে Email করে জানান","Email us if you find a problem"),
+            "",this::contactBugReport);
         Button dev=btn("👨‍💻 Developer Info",false);
         dev.setOnClickListener(v->go("developer"));
         root.addView(dev,lpW());
