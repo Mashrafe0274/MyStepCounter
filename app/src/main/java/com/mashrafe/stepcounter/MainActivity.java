@@ -1355,6 +1355,143 @@ public class MainActivity extends Activity {
     void badInput(String msg){
         Toast.makeText(this,msg,Toast.LENGTH_LONG).show();
     }
+    // ---------- HEIGHT (Cm or Feet/Inch) ----------
+    // Stored internally always in cm ("height"); "height_unit" remembers
+    // the unit the user last chose ("ft" default — most people here know
+    // their height in feet/inch, e.g. 5 ফুট 9 ইঞ্চি).
+    String heightUnit(){ return sp().getString("height_unit","ft"); }
+    int[] cmToFeetInch(float cm){
+        int totalIn=Math.round(cm/2.54f);
+        return new int[]{totalIn/12,totalIn%12};
+    }
+    String feetInchLabel(float cm){
+        int[] fi=cmToFeetInch(cm);
+        return bn()?bnNum(String.valueOf(fi[0]))+" ফুট "+bnNum(String.valueOf(fi[1]))+" ইঞ্চি"
+                   :fi[0]+" ft "+fi[1]+" in";
+    }
+    String cmLabel(float cm){
+        String n=String.format(Locale.US,"%.0f",cm);
+        return (bn()?bnNum(n):n)+" cm";
+    }
+    /** Height in the chosen unit first, the other unit in brackets. */
+    String heightLabel(){
+        if(!sp().getBoolean("height_set",false)) return t("বসানো হয়নি","Not set");
+        float cm=Prefs.heightCm(this);
+        return heightUnit().equals("cm")
+            ?cmLabel(cm)+" ("+feetInchLabel(cm)+")"
+            :feetInchLabel(cm)+" ("+cmLabel(cm)+")";
+    }
+    EditText heightField(String hint,String initial){
+        EditText et=new EditText(this);
+        et.setText(initial); et.setHint(hint); et.setSingleLine(true);
+        et.setTextColor(TEXT); et.setHintTextColor(MUTED); et.setTextSize(ts(17));
+        et.setBackground(roundBg(BG,ACCENT,12));
+        et.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        int p=dp(14); et.setPadding(p,dp(12),p,dp(12));
+        return et;
+    }
+    void heightDialog(){
+        boolean set=sp().getBoolean("height_set",false);
+        float cm=set?Prefs.heightCm(this):0f;
+        int[] fi=set?cmToFeetInch(cm):new int[]{0,0};
+        final boolean[] useFt={heightUnit().equals("ft")};
+        LinearLayout wrap=col(); pad(wrap,20,8,20,4);
+        // unit chooser: Cm | ফুট/ইঞ্চি
+        LinearLayout unitRow=row();
+        Button cmBtn=btn("Cm",false), ftBtn=btn(t("ফুট / ইঞ্চি","Feet / Inch"),false);
+        unitRow.addView(ftBtn,new LinearLayout.LayoutParams(0,-2,1f));
+        gapH(unitRow,8);
+        unitRow.addView(cmBtn,new LinearLayout.LayoutParams(0,-2,1f));
+        wrap.addView(unitRow,lpW());
+        gap(wrap,12);
+        // feet + inch fields
+        LinearLayout ftRow=row();
+        LinearLayout ftCol=col();
+        ftCol.addView(tv(t("ফুট (Feet)","Feet"),13,true,MUTED));
+        gap(ftCol,4);
+        EditText feetEt=heightField(t("যেমন 5","e.g. 5"),set?String.valueOf(fi[0]):"");
+        ftCol.addView(feetEt,lpW());
+        LinearLayout inCol=col();
+        inCol.addView(tv(t("ইঞ্চি (Inch)","Inch"),13,true,MUTED));
+        gap(inCol,4);
+        EditText inchEt=heightField(t("যেমন 9","e.g. 9"),set?String.valueOf(fi[1]):"");
+        inCol.addView(inchEt,lpW());
+        ftRow.addView(ftCol,new LinearLayout.LayoutParams(0,-2,1f));
+        gapH(ftRow,10);
+        ftRow.addView(inCol,new LinearLayout.LayoutParams(0,-2,1f));
+        wrap.addView(ftRow,lpW());
+        // cm field
+        LinearLayout cmCol=col();
+        cmCol.addView(tv("Cm",13,true,MUTED));
+        gap(cmCol,4);
+        EditText cmEt=heightField(t("যেমন 175","e.g. 175"),
+            set?String.format(Locale.US,"%.0f",cm):"");
+        cmCol.addView(cmEt,lpW());
+        wrap.addView(cmCol,lpW());
+        gap(wrap,10);
+        TextView preview=tv("",13.5f,true,ACCENT2);
+        preview.setGravity(Gravity.CENTER);
+        wrap.addView(preview,lpW());
+        Runnable refresh=()->{
+            ftRow.setVisibility(useFt[0]?View.VISIBLE:View.GONE);
+            cmCol.setVisibility(useFt[0]?View.GONE:View.VISIBLE);
+            ftBtn.setBackground(roundBg(useFt[0]?ACCENT:BG,useFt[0]?ACCENT:BORDER,14));
+            ftBtn.setTextColor(useFt[0]?Color.parseColor("#052E16"):TEXT);
+            cmBtn.setBackground(roundBg(!useFt[0]?ACCENT:BG,!useFt[0]?ACCENT:BORDER,14));
+            cmBtn.setTextColor(!useFt[0]?Color.parseColor("#052E16"):TEXT);
+            float v=parseHeightCm(useFt[0],feetEt,inchEt,cmEt);
+            preview.setText(v>0?"= "+(useFt[0]?cmLabel(v):feetInchLabel(v)):"");
+        };
+        android.text.TextWatcher tw=new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+            public void onTextChanged(CharSequence s,int a,int b,int c){ refresh.run(); }
+            public void afterTextChanged(android.text.Editable s){}
+        };
+        feetEt.addTextChangedListener(tw); inchEt.addTextChangedListener(tw);
+        cmEt.addTextChangedListener(tw);
+        ftBtn.setOnClickListener(v->{ useFt[0]=true; refresh.run(); feetEt.requestFocus(); });
+        cmBtn.setOnClickListener(v->{ useFt[0]=false; refresh.run(); cmEt.requestFocus(); });
+        refresh.run();
+        AlertDialog dlg=new AlertDialog.Builder(this,dialogStyle())
+            .setTitle("Height").setView(wrap)
+            .setPositiveButton(t("সেভ করুন","Save"),null)
+            .setNegativeButton(t("বাতিল","Cancel"),null).create();
+        dlg.setOnShowListener(d->dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+            .setOnClickListener(v->{
+                float hv=parseHeightCm(useFt[0],feetEt,inchEt,cmEt);
+                if(hv<=80f||hv>=250f){
+                    badInput(useFt[0]
+                        ?t("Height ঠিকমতো লিখুন — ফুট 3 থেকে 7, ইঞ্চি 0 থেকে 11 (যেমন 5 ফুট 9 ইঞ্চি)",
+                           "Enter height — feet 3 to 7, inch 0 to 11 (e.g. 5 ft 9 in)")
+                        :t("Height ঠিকমতো লিখুন (cm-এ, যেমন 175)",
+                           "Enter height in cm, e.g. 175"));
+                    return; // keep dialog open so he can fix it
+                }
+                sp().edit().putFloat("height",hv).putBoolean("height_set",true)
+                    .putString("height_unit",useFt[0]?"ft":"cm").apply();
+                dlg.dismiss(); render();
+            }));
+        dlg.show();
+        EditText first=useFt[0]?feetEt:cmEt;
+        first.requestFocus(); first.selectAll();
+        if(dlg.getWindow()!=null)
+            dlg.getWindow().setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+    }
+    /** Height in cm from the fields, or 0 if not a sane height. */
+    float parseHeightCm(boolean useFt,EditText feetEt,EditText inchEt,EditText cmEt){
+        try{
+            if(useFt){
+                float feet=Float.parseFloat(feetEt.getText().toString().trim());
+                String inS=inchEt.getText().toString().trim();
+                float inch=inS.isEmpty()?0f:Float.parseFloat(inS);
+                if(feet<3f||feet>7f||inch<0f||inch>=12f) return 0f;
+                return (feet*12f+inch)*2.54f;
+            }
+            return Float.parseFloat(cmEt.getText().toString().trim());
+        }catch(Exception e){ return 0f; }
+    }
     void infoDialog(String title,String body){
         new AlertDialog.Builder(this,dialogStyle()).setTitle(title).setMessage(body)
                 .setPositiveButton(t("ঠিক আছে","OK"),null).show();
@@ -1439,15 +1576,8 @@ public class MainActivity extends Activity {
             inputDialog(t("নাম","Name"),Prefs.name(this),false,v->{
                 if(!v.isEmpty()){ sp().edit().putString("name",v).apply(); render(); }
             }));
-        settingRow(e,"📏","Height",t("Distance হিসাবের জন্য","For distance calculation"),
-            sp().getBoolean("height_set",false)
-                ?String.format(Locale.US,"%.0f cm",Prefs.heightCm(this))
-                :t("বসানো হয়নি","Not set"),()->
-            inputDialog("Height (cm)",sp().getBoolean("height_set",false)?String.valueOf((int)Prefs.heightCm(this)):"",true,v->{
-                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).putBoolean("height_set",true).apply(); render(); }
-                    else badInput(t("Height ঠিকমতো লিখুন (cm-এ, যেমন 168)","Enter height in cm, e.g. 168")); }
-                catch(Exception ex){ badInput(t("Height ঠিকমতো লিখুন (cm-এ, যেমন 168)","Enter height in cm, e.g. 168")); }
-            }));
+        settingRow(e,"📏","Height",t("ফুট/ইঞ্চি বা cm — Distance হিসাবের জন্য","Feet/inch or cm — for distance"),
+            heightLabel(),()->heightDialog());
         settingRow(e,"⚖️","Weight",t("Calories হিসাবের জন্য","For calories calculation"),
             sp().getBoolean("weight_set",false)
                 ?String.format(Locale.US,"%.0f kg",Prefs.weightKg(this))
@@ -1674,7 +1804,7 @@ public class MainActivity extends Activity {
             {"screen","👑",t("আমার অর্জন","My Achievements"),t("Badge আর অর্জনের তালিকা","Badges and achievements"),
              "অর্জন achievements badge ব্যাজ crown মুকুট","records",""},
             {"screen","👤","Profile",t("নাম, Height, Weight, Goal","Name, height, weight, goal"),
-             "profile প্রোফাইল নাম name height উচ্চতা weight ওজন goal লক্ষ্য","profile",""},
+             "profile প্রোফাইল নাম name height উচ্চতা ফুট feet inch ইঞ্চি cm weight ওজন goal লক্ষ্য","profile",""},
             {"screen","⚙️","Settings",t("সব অপশন","All options"),
              "settings সেটিংস অপশন options","settings",""},
             {"screen","👨‍💻","Developer Info",t("অ্যাপটি কে বানিয়েছে","Who made this app"),
@@ -2526,6 +2656,7 @@ public class MainActivity extends Activity {
             profile.put("age",sp().getInt("age",0));
             profile.put("sex",sp().getString("sex",""));
             profile.put("height_set",sp().getBoolean("height_set",false));
+            profile.put("height_unit",heightUnit());
             profile.put("weight_set",sp().getBoolean("weight_set",false));
             root.put("profile",profile);
             JSONObject settings=new JSONObject();
@@ -2767,6 +2898,8 @@ public class MainActivity extends Activity {
                     if(profile.optBoolean("height_set"))
                         ed.putFloat("height",(float)profile.optDouble("height"));
                 }
+                if(profile.has("height_unit"))
+                    ed.putString("height_unit",profile.optString("height_unit","ft"));
                 if(profile.has("weight_set")){
                     ed.putBoolean("weight_set",profile.optBoolean("weight_set"));
                     if(profile.optBoolean("weight_set"))
@@ -4582,12 +4715,7 @@ public class MainActivity extends Activity {
             inputDialog(t("নাম","Name"),Prefs.name(this),false,v->{
                 if(!v.isEmpty()) sp().edit().putString("name",v).apply(); render();
             }));
-        settingRow(c,"📏","Height","cm",sp().getBoolean("height_set",false)?String.valueOf((int)Prefs.heightCm(this)):t("বসানো হয়নি","Not set"),()->
-            inputDialog("Height (cm)",sp().getBoolean("height_set",false)?String.valueOf((int)Prefs.heightCm(this)):"",true,v->{
-                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).putBoolean("height_set",true).apply(); render(); }
-                    else badInput(t("Height ঠিকমতো লিখুন (cm-এ, যেমন 168)","Enter height in cm, e.g. 168")); }
-                catch(Exception ex){ badInput(t("Height ঠিকমতো লিখুন (cm-এ, যেমন 168)","Enter height in cm, e.g. 168")); }
-            }));
+        settingRow(c,"📏","Height",t("ফুট/ইঞ্চি বা cm","Feet/inch or cm"),heightLabel(),()->heightDialog());
         settingRow(c,"⚖️","Weight","kg",sp().getBoolean("weight_set",false)?String.valueOf((int)Prefs.weightKg(this)):t("বসানো হয়নি","Not set"),()->
             inputDialog("Weight (kg)",sp().getBoolean("weight_set",false)?String.valueOf((int)Prefs.weightKg(this)):"",true,v->{
                 try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).putBoolean("weight_set",true).apply(); render(); }
