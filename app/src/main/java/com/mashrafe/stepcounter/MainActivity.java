@@ -813,25 +813,43 @@ public class MainActivity extends Activity {
     }
 
     View bottomNav(){
-        LinearLayout outer=col();
-        pad(outer,10,4,10,10);
+        // The centre Step button is raised above the pill, so the outer
+        // frame reserves real space for the raised part and the button is
+        // overlaid inside those bounds. (A negative top margin inside the
+        // pill got clipped by the pill's edge — user screenshot 2026-12-30.)
+        FrameLayout outer=new FrameLayout(this);
+        outer.setClipChildren(false);
+        outer.setClipToPadding(false);
         LinearLayout nav=row();
         nav.setBackground(roundBg(CARD,BORDER,999));
+        nav.setClipChildren(false);
+        nav.setClipToPadding(false);
         pad(nav,6,6,6,6);
         nav.addView(navItem("🏠","Home",screen.equals("home"),()->goRoot("home")));
         nav.addView(navItem("📅","History",screen.equals("history"),()->goRoot("history")));
-        // centre raised footprints button
-        TextView centre=tv("👣",23,false,ONACCENT);
-        centre.setGravity(Gravity.CENTER);
-        centre.setBackground(roundBg(ACCENT,ACCENT,999));
-        LinearLayout.LayoutParams cp=lp(dp(54),dp(54));
-        cp.topMargin=dp(-16);
-        centre.setLayoutParams(cp);
-        centre.setOnClickListener(v->go("quick"));
-        nav.addView(centre);
+        // spacer keeps the four items evenly placed around the centre button
+        View spacer=new View(this);
+        spacer.setLayoutParams(lp(dp(56),dp(1)));
+        nav.addView(spacer);
         nav.addView(navItem("👤","Profile",screen.equals("profile"),()->goRoot("profile")));
         nav.addView(navItem("⚙️","Settings",screen.equals("settings"),()->goRoot("settings")));
-        outer.addView(nav);
+        FrameLayout.LayoutParams np=new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        np.leftMargin=dp(10); np.rightMargin=dp(10);
+        np.topMargin=dp(20); np.bottomMargin=dp(10);
+        outer.addView(nav,np);
+        // centre raised footprints button — fully inside the outer frame
+        TextView centre=tv("👣",23,false,ONACCENT);
+        centre.setGravity(Gravity.CENTER);
+        centre.setIncludeFontPadding(false);
+        centre.setSingleLine(true);
+        centre.setBackground(roundBg(ACCENT,ACCENT,999));
+        centre.setElevation(dp(6));
+        centre.setContentDescription(t("Step","Step"));
+        centre.setOnClickListener(v->go("quick"));
+        FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(dp(56),dp(56));
+        cp.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
+        outer.addView(centre,cp);
         return outer;
     }
     View navItem(String icon,String label,boolean active,Runnable onClick){
