@@ -6,7 +6,7 @@
         <item name="android:navigationBarColor">#03130B</item>
         <item name="android:colorAccent">#22C55E</item>
     </style>
-    <style name="DialogAnim">
+    <style name="DialogAnim" parent="android:Theme.Material.Dialog.Alert">
         <item name="android:windowEnterAnimation">@anim/dialog_enter</item>
         <item name="android:windowExitAnimation">@anim/dialog_exit</item>
     </style>

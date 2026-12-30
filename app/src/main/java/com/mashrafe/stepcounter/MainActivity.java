@@ -1198,13 +1198,42 @@ public class MainActivity extends Activity {
     interface InputCb{ void done(String v); }
     void inputDialog(String title,String initial,boolean numeric,InputCb cb){
         EditText et=new EditText(this);
-        et.setText(initial);
-        et.setSelection(et.getText().length());
+        et.setText(initial==null?"":initial);
+        et.setHint(title);
+        et.setSingleLine(true);
+        et.setTextColor(TEXT); et.setHintTextColor(MUTED); et.setTextSize(ts(17));
+        et.setBackground(roundBg(BG,ACCENT,12));
         if(numeric) et.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        int p=dp(20); et.setPadding(p,dp(10),p,dp(10));
-        new AlertDialog.Builder(this,R.style.DialogAnim).setTitle(title).setView(et)
+        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        int p=dp(14); et.setPadding(p,dp(12),p,dp(12));
+        LinearLayout wrap=col();
+        pad(wrap,20,8,20,4);
+        wrap.addView(et,lpW());
+        AlertDialog dlg=new AlertDialog.Builder(this,R.style.DialogAnim).setTitle(title).setView(wrap)
                 .setPositiveButton(t("সেভ করুন","Save"),(d,w)->cb.done(et.getText().toString().trim()))
-                .setNegativeButton(t("বাতিল","Cancel"),null).show();
+                .setNegativeButton(t("বাতিল","Cancel"),null).create();
+        et.setOnEditorActionListener((v,actionId,ev)->{
+            if(actionId==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){
+                cb.done(et.getText().toString().trim()); dlg.dismiss(); return true;
+            }
+            return false;
+        });
+        dlg.show();
+        // focus the field, select existing text so typing replaces it, and raise keyboard
+        et.requestFocus();
+        et.selectAll();
+        if(dlg.getWindow()!=null){
+            dlg.getWindow().setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+        et.postDelayed(()->{
+            android.view.inputmethod.InputMethodManager imm=
+                (android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+            if(imm!=null) imm.showSoftInput(et,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        },120);
+    }
+    void badInput(String msg){
+        Toast.makeText(this,msg,Toast.LENGTH_LONG).show();
     }
     void infoDialog(String title,String body){
         new AlertDialog.Builder(this,R.style.DialogAnim).setTitle(title).setMessage(body)
@@ -1230,7 +1259,8 @@ public class MainActivity extends Activity {
         }
         line.addView(tv("  ›",17,false,MUTED));
         pad(line,2,7,2,7);
-        if(onClick!=null) line.setOnClickListener(v->onClick.run());
+        if(onClick!=null){ line.setClickable(true); line.setFocusable(true);
+            line.setOnClickListener(v->onClick.run()); }
         parent.addView(line);
         return line;
     }
@@ -1257,6 +1287,7 @@ public class MainActivity extends Activity {
         line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
         line.addView(toggleView(on,onClick));
         pad(line,2,5,2,5);
+        line.setClickable(true); line.setFocusable(true);
         line.setOnClickListener(v->onClick.run());
         parent.addView(line);
         return line;
@@ -1290,24 +1321,32 @@ public class MainActivity extends Activity {
             sp().getBoolean("height_set",false)
                 ?String.format(Locale.US,"%.0f cm",Prefs.heightCm(this))
                 :t("বসানো হয়নি","Not set"),()->
-            inputDialog("Height (cm)",String.valueOf((int)Prefs.heightCm(this)),true,v->{
-                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).putBoolean("height_set",true).apply(); render(); } }catch(Exception ignored){}
+            inputDialog("Height (cm)",sp().getBoolean("height_set",false)?String.valueOf((int)Prefs.heightCm(this)):"",true,v->{
+                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).putBoolean("height_set",true).apply(); render(); }
+                    else badInput(t("Height ঠিকমতো লিখুন (cm-এ, যেমন 168)","Enter height in cm, e.g. 168")); }
+                catch(Exception ex){ badInput(t("Height ঠিকমতো লিখুন (cm-এ, যেমন 168)","Enter height in cm, e.g. 168")); }
             }));
         settingRow(e,"⚖️","Weight",t("Calories হিসাবের জন্য","For calories calculation"),
             sp().getBoolean("weight_set",false)
                 ?String.format(Locale.US,"%.0f kg",Prefs.weightKg(this))
                 :t("বসানো হয়নি","Not set"),()->
-            inputDialog("Weight (kg)",String.valueOf((int)Prefs.weightKg(this)),true,v->{
-                try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).putBoolean("weight_set",true).apply(); render(); } }catch(Exception ignored){}
+            inputDialog("Weight (kg)",sp().getBoolean("weight_set",false)?String.valueOf((int)Prefs.weightKg(this)):"",true,v->{
+                try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).putBoolean("weight_set",true).apply(); render(); }
+                    else badInput(t("Weight ঠিকমতো লিখুন (kg-তে, যেমন 65)","Enter weight in kg, e.g. 65")); }
+                catch(Exception ex){ badInput(t("Weight ঠিকমতো লিখুন (kg-তে, যেমন 65)","Enter weight in kg, e.g. 65")); }
             }));
         settingRow(e,"🎯","Daily Goal","",fmtInt(Prefs.goal(this))+" Steps",()->
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
-                try{ int g=Integer.parseInt(v); if(g>=100&&g<=100000){ sp().edit().putInt("goal",g).apply(); StepWidget.updateAll(this); render(); } }catch(Exception ignored){}
+                try{ int g=Integer.parseInt(v); if(g>=100&&g<=100000){ sp().edit().putInt("goal",g).apply(); StepWidget.updateAll(this); render(); }
+                    else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
+                catch(Exception ex){ badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
             }));
         settingRow(e,"🎂",t("বয়স (Age)","Age"),t("BMR হিসাবের জন্য","For BMR calculation"),
             sp().getInt("age",0)>0?bnNum(String.valueOf(sp().getInt("age",0))):t("বসানো হয়নি","Not set"),()->
-            inputDialog(t("বয়স (বছর)","Age (years)"),String.valueOf(sp().getInt("age",0)),true,v->{
-                try{ int a=Integer.parseInt(v); if(a>5&&a<120){ sp().edit().putInt("age",a).apply(); render(); } }catch(Exception ignored){}
+            inputDialog(t("বয়স (বছর)","Age (years)"),sp().getInt("age",0)>0?String.valueOf(sp().getInt("age",0)):"",true,v->{
+                try{ int a=Integer.parseInt(v); if(a>5&&a<120){ sp().edit().putInt("age",a).apply(); render(); }
+                    else badInput(t("বয়স ঠিকমতো লিখুন (যেমন 25)","Enter your age, e.g. 25")); }
+                catch(Exception ex){ badInput(t("বয়স ঠিকমতো লিখুন (যেমন 25)","Enter your age, e.g. 25")); }
             }));
         settingRow(e,"⚧️",t("লিঙ্গ (Sex)","Sex"),t("BMR হিসাবের জন্য","For BMR calculation"),
             sp().getString("sex","").equals("female")?t("মহিলা","Female")
@@ -1439,7 +1478,8 @@ public class MainActivity extends Activity {
             inputDialog(t("ওজন (kg)","Weight (kg)"),String.valueOf((int)Prefs.weightKg(this)),true,val->{
                 try{
                     float kg=Float.parseFloat(val);
-                    if(kg>20&&kg<300){
+                    if(kg<=20||kg>=300){ badInput(t("Weight ঠিকমতো লিখুন (kg-তে, যেমন 65)","Enter weight in kg, e.g. 65")); }
+                    else if(kg>20&&kg<300){
                         Db.get(this).addWeight(kg);
                         sp().edit().putFloat("weight",kg).putBoolean("weight_set",true).apply();
                         Toast.makeText(this,t("✅ ওজন সেভ হয়েছে। BMI/BMR হালনাগাদ হয়েছে।",
@@ -1645,6 +1685,15 @@ public class MainActivity extends Activity {
         et.setTextColor(TEXT); et.setHintTextColor(MUTED); et.setTextSize(ts(15));
         et.setBackground(roundBg(BG,BORDER,12));
         pad(et,12,10,12,10);
+        et.setSingleLine(true);
+        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        et.setOnEditorActionListener((v,actionId,ev)->{
+            if(actionId==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){
+                searchQuery=et.getText().toString().trim();
+                saveRecentSearch(searchQuery); render(); return true;
+            }
+            return false;
+        });
         c.addView(et,lpW());
         gap(c,9);
         Button b=btn(t("🔍 খুঁজুন","🔍 Search"),true);
@@ -2148,7 +2197,9 @@ public class MainActivity extends Activity {
         settingRow(cn,"🎯","Daily Goal","",fmtInt(Prefs.goal(this))+" Steps",()->
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
                 try{ int gv=Integer.parseInt(v); if(gv>=100&&gv<=100000){
-                    sp().edit().putInt("goal",gv).apply(); StepWidget.updateAll(this); render(); } }catch(Exception ignored){}
+                    sp().edit().putInt("goal",gv).apply(); StepWidget.updateAll(this); render(); }
+                    else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
+                catch(Exception ex){ badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
             }));
         toggleRow(cn,"⏸️",t("Step গোনা বন্ধ রাখুন","Pause counting"),
             t("গাড়িতে থাকলে বন্ধ রাখলে ভুল Step হবে না।","Pause while travelling to avoid false steps."),
@@ -2588,6 +2639,14 @@ public class MainActivity extends Activity {
         et.setBackground(roundBg(CARD,BORDER,999));
         pad(et,14,9,14,9);
         et.setSingleLine(true);
+        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        et.setOnEditorActionListener((v,actionId,ev)->{
+            if(actionId==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){
+                searchQuery=et.getText().toString().trim();
+                saveRecentSearch(searchQuery); drawerOpen=false; go("search"); return true;
+            }
+            return false;
+        });
         searchRow.addView(et,new LinearLayout.LayoutParams(0,-2,1f));
         gapH(searchRow,8);
         Button goBtn=btn("🔍",true);
@@ -4156,17 +4215,23 @@ public class MainActivity extends Activity {
                 if(!v.isEmpty()) sp().edit().putString("name",v).apply(); render();
             }));
         settingRow(c,"📏","Height","cm",String.valueOf((int)Prefs.heightCm(this)),()->
-            inputDialog("Height (cm)",String.valueOf((int)Prefs.heightCm(this)),true,v->{
-                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).putBoolean("height_set",true).apply(); render(); } }catch(Exception ignored){}
+            inputDialog("Height (cm)",sp().getBoolean("height_set",false)?String.valueOf((int)Prefs.heightCm(this)):"",true,v->{
+                try{ float h=Float.parseFloat(v); if(h>80&&h<250){ sp().edit().putFloat("height",h).putBoolean("height_set",true).apply(); render(); }
+                    else badInput(t("Height ঠিকমতো লিখুন (cm-এ, যেমন 168)","Enter height in cm, e.g. 168")); }
+                catch(Exception ex){ badInput(t("Height ঠিকমতো লিখুন (cm-এ, যেমন 168)","Enter height in cm, e.g. 168")); }
             }));
         settingRow(c,"⚖️","Weight","kg",String.valueOf((int)Prefs.weightKg(this)),()->
-            inputDialog("Weight (kg)",String.valueOf((int)Prefs.weightKg(this)),true,v->{
-                try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).putBoolean("weight_set",true).apply(); render(); } }catch(Exception ignored){}
+            inputDialog("Weight (kg)",sp().getBoolean("weight_set",false)?String.valueOf((int)Prefs.weightKg(this)):"",true,v->{
+                try{ float w=Float.parseFloat(v); if(w>20&&w<300){ sp().edit().putFloat("weight",w).putBoolean("weight_set",true).apply(); render(); }
+                    else badInput(t("Weight ঠিকমতো লিখুন (kg-তে, যেমন 65)","Enter weight in kg, e.g. 65")); }
+                catch(Exception ex){ badInput(t("Weight ঠিকমতো লিখুন (kg-তে, যেমন 65)","Enter weight in kg, e.g. 65")); }
             }));
         settingRow(c,"🎂",t("বয়স (Age)","Age"),"",
             sp().getInt("age",0)>0?bnNum(String.valueOf(sp().getInt("age",0))):t("বসানো হয়নি","Not set"),()->
-            inputDialog(t("বয়স (বছর)","Age (years)"),String.valueOf(sp().getInt("age",0)),true,v->{
-                try{ int a=Integer.parseInt(v); if(a>5&&a<120){ sp().edit().putInt("age",a).apply(); render(); } }catch(Exception ignored){}
+            inputDialog(t("বয়স (বছর)","Age (years)"),sp().getInt("age",0)>0?String.valueOf(sp().getInt("age",0)):"",true,v->{
+                try{ int a=Integer.parseInt(v); if(a>5&&a<120){ sp().edit().putInt("age",a).apply(); render(); }
+                    else badInput(t("বয়স ঠিকমতো লিখুন (যেমন 25)","Enter your age, e.g. 25")); }
+                catch(Exception ex){ badInput(t("বয়স ঠিকমতো লিখুন (যেমন 25)","Enter your age, e.g. 25")); }
             }));
         settingRow(c,"⚧️",t("লিঙ্গ (Sex)","Sex"),"",
             sp().getString("sex","").equals("female")?t("মহিলা","Female")
@@ -4177,7 +4242,9 @@ public class MainActivity extends Activity {
                 }));
         settingRow(c,"🎯","Daily Goal","Steps",fmtInt(Prefs.goal(this)),()->
             inputDialog("Daily Goal (Steps)",String.valueOf(Prefs.goal(this)),true,v->{
-                try{ int g=Integer.parseInt(v); if(g>=1000&&g<=100000){ sp().edit().putInt("goal",g).apply(); render(); } }catch(Exception ignored){}
+                try{ int g=Integer.parseInt(v); if(g>=1000&&g<=100000){ sp().edit().putInt("goal",g).apply(); render(); }
+                    else badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
+                catch(Exception ex){ badInput(t("Goal ঠিকমতো লিখুন (যেমন 10000)","Enter a goal, e.g. 10000")); }
             }));
         gap(c,12);
         Button permBtn=btn(t("👣 Step গোনা চালু করুন (ইচ্ছে হলে)","👣 Enable step counting (optional)"),false);
