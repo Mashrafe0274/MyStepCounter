@@ -164,6 +164,17 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume(); resumed=true;
+        // Instant step display: the service calls this the moment a
+        // footstep is counted; re-render Home/session at once instead
+        // of waiting for the 1 s refresh tick.
+        StepService.stepListener=()->{
+            if(!resumed||!splashDone) return;
+            if(screen.equals("home")||screen.equals("running")
+                    ||screen.equals("walking")){
+                lastHomeSig="";
+                render();
+            }
+        };
         // Permission granted later (e.g. from system Settings) -> counting
         // starts by itself, no button needed.
         autoStartCounting();
@@ -215,6 +226,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onPause(){
         super.onPause(); resumed=false;
+        StepService.stepListener=null;
         stopMetronome(); breathingGen++;
     }
     void stopMetronome(){ metronomeOn=false; metronomeGen++; }

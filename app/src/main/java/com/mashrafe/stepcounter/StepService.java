@@ -77,6 +77,16 @@ public class StepService extends Service implements SensorEventListener {
 
     private SensorManager sm;
     private boolean usingHardware=false;
+    // Instant counting: TYPE_STEP_DETECTOR fires per footstep with low
+    // latency; TYPE_STEP_COUNTER is the authoritative total. Detector
+    // steps are counted immediately and remembered in pendingDetector
+    // (persisted, so a service kill cannot double-count them); when a
+    // counter event arrives, its delta first "pays back" pendingDetector
+    // and only the excess (steps the detector missed) is added.
+    private long pendingDetector=0;
+    private long lastCounterElapsedMs=0;
+    /** UI hook: called (main thread) right after steps are written. */
+    public static volatile Runnable stepListener=null;
     private long lastNotifAt=0; private int lastNotifSteps=-1;
     private long lastSessionNotifAt=0;
     private long lastBadgeCheckAt=0;
@@ -435,19 +445,27 @@ public class StepService extends Service implements SensorEventListener {
         }
         lastCadenceBase=sFloat(sp,"last_cadence",0f);
         lastCadenceEventMs=sLong(sp,"last_cadence_at",0);
+        pendingDetector=sLong(sp,"pending_detector",0);
+        lastCounterElapsedMs=sLong(sp,"last_counter_elapsed",0);
         sm=(SensorManager)getSystemService(SENSOR_SERVICE);
         Sensor step=sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
         if(step!=null){
             usingHardware=true;
-            // 10 s batching: fresh enough for the live notification/
-            // widget and for speed to decay soon after stopping, while
-            // still letting the sensor hub batch. Events keep their
-            // original timestamps; onSteps() uses event time (not
-            // delivery time) for cadence and date/hour attribution.
-            sm.registerListener(this,step,SensorManager.SENSOR_DELAY_NORMAL,10_000_000);
+            // INSTANT delivery (user rule 2026-12-30: each footstep must
+            // count the moment it lands). maxReportLatency = 0 — the old
+            // 10 s batching was exactly why the count jumped late in
+            // chunks. Step sensors are event-driven (one event per step),
+            // so FASTEST costs no meaningful battery.
+            sm.registerListener(this,step,SensorManager.SENSOR_DELAY_FASTEST,0);
+            Sensor detector=sm.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR);
+            if(detector!=null)
+                sm.registerListener(this,detector,
+                        SensorManager.SENSOR_DELAY_FASTEST,0);
         }else{
             Sensor acc=sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-            if(acc!=null) sm.registerListener(this,acc,SensorManager.SENSOR_DELAY_GAME);
+            // 10 ms sampling, no batching: fallback steps also land
+            // immediately instead of in delayed chunks.
+            if(acc!=null) sm.registerListener(this,acc,10_000,0);
         }
         Sensor pressure=sm.getDefaultSensor(Sensor.TYPE_PRESSURE);
         if(pressure!=null) sm.registerListener(this,pressure,SensorManager.SENSOR_DELAY_NORMAL);
@@ -623,13 +641,13 @@ public class StepService extends Service implements SensorEventListener {
     private void decayCadence(){
         if(lastCadenceBase<=0||lastCadenceEventMs<=0) return;
         long age=System.currentTimeMillis()-lastCadenceEventMs;
-        if(age<=25_000) return;
-        if(age>=60_000){
+        if(age<=6_000) return;
+        if(age>=15_000){
             Prefs.clearCadence(this);
             emaCadence=0; runningState=false; lastCadenceBase=0;
             return;
         }
-        float factor=1f-(age-25_000)/35_000f;
+        float factor=1f-(age-6_000)/9_000f;
         Prefs.sp(this).edit()
                 .putFloat("last_cadence",lastCadenceBase*Math.max(0f,factor))
                 .apply();
@@ -1019,10 +1037,14 @@ public class StepService extends Service implements SensorEventListener {
         long eventMs=eventWallMs(e);
         if(e.sensor.getType()==Sensor.TYPE_STEP_COUNTER){
             onHardwareCounter((long)e.values[0],e,eventMs);
+        }else if(e.sensor.getType()==Sensor.TYPE_STEP_DETECTOR){
+            long elapsedMs=e.timestamp>0?e.timestamp/1_000_000L
+                    :SystemClock.elapsedRealtime();
+            onDetectorStep(eventMs,elapsedMs);
         }else if(e.sensor.getType()==Sensor.TYPE_ACCELEROMETER){
             float x=e.values[0],y=e.values[1],z=e.values[2];
             float mag=(float)Math.sqrt(x*x+y*y+z*z);
-            if(mag>13.5f && lastMag<=13.5f && eventMs-lastAccelStepAt>280){
+            if(mag>13.5f && lastMag<=13.5f && eventMs-lastAccelStepAt>240){
                 long span=prevStepEventMs>0?eventMs-prevStepEventMs:-1;
                 lastAccelStepAt=eventMs;
                 onSteps(1,eventMs,span);
@@ -1031,6 +1053,28 @@ public class StepService extends Service implements SensorEventListener {
         }
     }
     @Override public void onAccuracyChanged(Sensor s,int a){}
+
+    /** One detector event = one footstep, counted NOW. Reconciliation
+     *  with the counter happens in onHardwareCounter via pendingDetector,
+     *  so this can never double-count. A detector event timestamped at
+     *  or before the last counter event was already included in that
+     *  counter delta, so it is skipped. */
+    private void onDetectorStep(long eventMs,long elapsedMs){
+        SharedPreferences sp=Prefs.sp(this);
+        if(Prefs.paused(this)||!canCount(this)
+                ||sBool(sp,"baseline_pending",false)){
+            if(pendingDetector!=0){
+                pendingDetector=0;
+                sp.edit().putLong("pending_detector",0).apply();
+            }
+            return;
+        }
+        if(elapsedMs<=lastCounterElapsedMs) return;
+        pendingDetector++;
+        sp.edit().putLong("pending_detector",pendingDetector).apply();
+        long span=prevStepEventMs>0?eventMs-prevStepEventMs:-1;
+        onSteps(1,eventMs,span);
+    }
 
     /** Hardware counter handling, including long service-off gaps.
      *
@@ -1064,7 +1108,9 @@ public class StepService extends Service implements SensorEventListener {
                 .putLong("last_seen_elapsed",eventElapsedMs)
                 .putBoolean("baseline_pending",false);
         if(lastRaw<0||baseline){
-            ed.apply();
+            pendingDetector=0;
+            ed.putLong("pending_detector",0)
+              .putLong("last_counter_elapsed",eventElapsedMs).apply();
             prevStepEventMs=eventMs;
             return;
         }
@@ -1076,14 +1122,29 @@ public class StepService extends Service implements SensorEventListener {
         else if(lastSeenElapsed>0) gapMs=Math.max(0,eventElapsedMs-lastSeenElapsed);
         else gapMs=-1; // legacy install: no timestamp stored yet
         if(Prefs.paused(this)||!canCount(this)){
-            ed.apply();
+            pendingDetector=0;
+            ed.putLong("pending_detector",0)
+              .putLong("last_counter_elapsed",eventElapsedMs).apply();
             prevStepEventMs=eventMs;
             Prefs.clearCadence(this);
             emaCadence=0; runningState=false; lastCadenceBase=0;
             return;
         }
-        if(delta<=0){ ed.apply(); return; }
-        boolean distribute=gapMs>180_000||delta>3000||gapMs<0;
+        lastCounterElapsedMs=eventElapsedMs;
+        ed.putLong("last_counter_elapsed",eventElapsedMs);
+        if(rebooted) pendingDetector=0; // pre-reboot pending already counted
+        if(delta<=0){ ed.putLong("pending_detector",pendingDetector).apply(); return; }
+        // Steps the detector already counted instantly are inside this
+        // delta: pay them back, add only the excess. If the detector
+        // counted more than the counter confirms (false positive or
+        // steps after this event's timestamp), the remainder stays
+        // pending and absorbs future delta — totals stay correct.
+        long alreadyCounted=Math.min(pendingDetector,delta);
+        pendingDetector-=alreadyCounted;
+        long effective=delta-alreadyCounted;
+        ed.putLong("pending_detector",pendingDetector);
+        if(effective<=0){ ed.apply(); return; }
+        boolean distribute=gapMs>180_000||effective>3000||gapMs<0;
         if(distribute){
             // Commit the new baseline BEFORE writing distributed steps:
             // a crash mid-distribution then loses at most the remainder
@@ -1091,7 +1152,7 @@ public class StepService extends Service implements SensorEventListener {
             ed.commit();
             long windowMs=gapMs>=0?gapMs
                     :Math.min(7L*24*3600*1000,Math.max(60_000,delta*600));
-            distributeSteps(delta,eventMs-windowMs,eventMs);
+            distributeSteps(effective,eventMs-windowMs,eventMs);
             prevStepEventMs=eventMs;
             currentDate=Db.today();
             Prefs.clearCadence(this);
@@ -1099,10 +1160,13 @@ public class StepService extends Service implements SensorEventListener {
             checkBadges(this);
             updateLiveNotification(true);
             StepWidget.updateAll(this);
+            notifyStepListener();
             return;
         }
         ed.apply();
-        onSteps((int)delta,eventMs,gapMs);
+        // Cadence span scaled to the excess steps actually being added.
+        onSteps((int)effective,eventMs,
+                delta>0?gapMs*effective/delta:gapMs);
     }
 
     /** Distribute a long-gap delta across its window. Day weights use
@@ -1385,8 +1449,13 @@ public class StepService extends Service implements SensorEventListener {
         if(now-lastBadgeCheckAt>60_000){ lastBadgeCheckAt=now; checkBadges(this); }
         updateLiveNotification(false);
         StepWidget.updateAll(this); // widget throttles itself (10s + trailing)
+        notifyStepListener(); // UI shows the step immediately
     }
 
+    private static void notifyStepListener(){
+        Runnable r=stepListener;
+        if(r!=null) try{ r.run(); }catch(Exception ignored){}
+    }
     private void checkGoal(String date,int total){
         SharedPreferences sp=Prefs.sp(this);
         Db db=Db.get(this);
@@ -1615,10 +1684,9 @@ public class StepService extends Service implements SensorEventListener {
         int steps=Db.get(this).day(Db.today()).steps;
         boolean inSession=activeSessionKind(this)!=null
                 ||countdownEndTs(this)>now;
-        // Session: at most 5 s stale. Otherwise 15 s / 50 steps.
-        if(!force&&inSession&&now-lastNotifAt<5_000) return;
-        if(!force&&!inSession&&now-lastNotifAt<15_000
-                &&Math.abs(steps-lastNotifSteps)<50) return;
+        // At most 1 s stale when the step count changed (instant feel
+        // without spamming the notification shade every footstep).
+        if(!force&&now-lastNotifAt<1_000) return;
         lastNotifAt=now; lastNotifSteps=steps;
         if(desiredFgsType()!=currentFgsType){
             startForegroundCompat(buildLiveNotification(),true);
