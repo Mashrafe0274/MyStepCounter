@@ -26,7 +26,7 @@ A fully offline Android step counter. Counting and all your data stay on your ph
 - Profile (ছবি, নাম, Height, Weight, Daily Goal), Search, Notifications
 - Backup Export/Import (JSON ফাইল)
 - App Update: GitHub Releases থেকে চেক (repo ঠিকানা বসালে চালু হবে), Auto-check, Stay অপশন
-- Privacy Policy ও Developer Info স্ক্রিন; Developer Info-তে Developer-এর বাকি ৫টা App-এর (My Strength Builder, My Expense, My Social Tracker, My Gaming App, My GK Master) dark-green promotion card — Logo, নাম, ছোট line আর Open Now / Play Now button, চাপলেই GitHub latest-release download খোলে / Developer Info also promotes the developer's other five apps with logo, name, short line and an Open Now / Play Now button opening the GitHub latest-release download
+- Privacy Policy ও Developer Info স্ক্রিন; Developer Info-তে Developer-এর বাকি ৮টা App-এর (My Strength Builder, My Expense, My Social Tracker, My Gaming App, My GK Master, My Weather App, My Calculator Pro, My Theme) dark-green promotion card — আসল Logo বড় করে, কোণায় ছোট serial badge, নাম, ছোট line আর Open Now / Play Now button, চাপলেই GitHub latest-release download খোলে / Developer Info also promotes the developer's other eight apps with their real logo prominent, a small serial badge on its corner, name, short line and an Open Now / Play Now button opening the GitHub latest-release download
 
 ## সত্যি কথা / Honest limitations
 

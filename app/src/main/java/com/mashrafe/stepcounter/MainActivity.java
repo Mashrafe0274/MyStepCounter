@@ -3167,8 +3167,8 @@ public class MainActivity extends Activity {
            {"অ্যাপ খুললেই Logo, নাম আর স্বাগতম লেখাসহ সুন্দর Welcome পর্দা আসবে, নিচের line ৪–৫ সেকেন্ডে ভরে অ্যাপে ঢুকবে — চাইলে চাপ দিয়েই এড়িয়ে যাওয়া যাবে। Step গোনা এর জন্য থামে না, পেছনে চলতেই থাকে।",
             "Every open starts with a Welcome screen — logo, app name and a progress line that fills in 4–5 seconds, then glides into the app. Tap anywhere to skip; step counting never waits for it."}},
           {{"📱 আমার অন্য App","📱 My other apps"},
-           {"Developer Info পেজে Developer-এর বাকি ৫টা App-এর Logo, নাম আর ছোট পরিচিতি আছে। Open Now / Play Now চাপলেই GitHub থেকে সেই App-এর latest version download হবে।",
-            "The Developer Info page shows the developer's other five apps with logos, names and a short line. Tap Open Now / Play Now to download that app's latest version from GitHub."}},
+           {"Developer Info পেজে Developer-এর বাকি ৮টা App-এর আসল Logo, নাম আর ছোট পরিচিতি আছে। Open Now / Play Now চাপলেই GitHub থেকে সেই App-এর latest version download হবে।",
+            "The Developer Info page shows the developer's other eight apps with their real logos, names and a short line. Tap Open Now / Play Now to download that app's latest version from GitHub."}},
         };
         // Which column each group belongs to, same order as groups[]:
         // Basic = everyday core (counting, goal, privacy, personalise);
@@ -3273,36 +3273,48 @@ public class MainActivity extends Activity {
             line.addView(tv(r[1],13.5f,true,TEXT));
             info.addView(line);
         }
-        // Developer's other apps (v2.7): this app itself is excluded;
-        // the other five stay in the owner's serial order. Each card
+        // Developer's other apps: this app itself is excluded; the
+        // other eight keep their true serial numbers (1,3,4,5,6,7,8,9)
+        // in the owner's order. Each card shows the app's real logo
+        // prominently with only a small serial badge on its corner.
         // keeps the screenshot-style dark-green look in every theme,
         // and its button opens the GitHub latest-release download.
         LinearLayout promoHead=card(root);
         promoHead.addView(tv(t("📱 আমার অন্য App","📱 My Other Apps"),17,true,TEXT));
         gap(promoHead,5);
-        promoHead.addView(tv(t("Developer-এর বাকি ৫টা App — পছন্দেরটায় Open Now / Play Now চাপলেই GitHub থেকে latest version download হবে।",
-                "The developer's other five apps — tap Open Now / Play Now to download the latest version from GitHub."),12.5f,false,MUTED));
+        promoHead.addView(tv(t("Developer-এর বাকি ৮টা App — পছন্দেরটায় Open Now / Play Now চাপলেই GitHub থেকে latest version download হবে।",
+                "The developer's other eight apps — tap Open Now / Play Now to download the latest version from GitHub."),12.5f,false,MUTED));
         Object[][] otherApps={
-            {R.drawable.promo_strength_builder,"My Strength Builder",
+            {1,R.drawable.promo_strength_builder,"My Strength Builder",
              "You are stronger than the urge.","Open Now",
              "https://github.com/Mashrafe0274/my-strength-builder-updates/releases/latest/download/My-Strength-Builder.apk"},
-            {R.drawable.promo_expense,"My Expense",
+            {3,R.drawable.promo_expense,"My Expense",
              "Track easily, spend wisely.","Open Now",
              "https://github.com/Mashrafe0274/MyExpense/releases/latest/download/MyExpense.apk"},
-            {R.drawable.promo_social_tracker,"My Social Tracker",
+            {4,R.drawable.promo_social_tracker,"My Social Tracker",
              "All your social followers in one place.","Open Now",
              "https://github.com/Mashrafe0274/MySocialTracker/releases/latest/download/MySocialTracker.apk"},
-            {R.drawable.promo_gaming_app,"My Gaming App",
+            {5,R.drawable.promo_gaming_app,"My Gaming App",
              "Play, win, level up.","Play Now",
              "https://github.com/Mashrafe0274/MyGamingApp/releases/latest/download/MyGamingApp.apk"},
-            {R.drawable.promo_gk_master,"My GK Master",
+            {6,R.drawable.promo_gk_master,"My GK Master",
              "Grow knowledge, be a Master.","Open Now",
              "https://github.com/Mashrafe0274/MyGKMaster/releases/latest/download/MyGKMaster.apk"},
+            {7,R.drawable.promo_weather_app,"My Weather App",
+             "Weather, alerts and disasters.","Open Now",
+             "https://github.com/Mashrafe0274/MyWeatherApp/releases/latest/download/MyWeatherApp.apk"},
+            {8,R.drawable.promo_calculator_pro,"My Calculator Pro",
+             "Fast, exact, professional.","Open Now",
+             "https://github.com/Mashrafe0274/MyCalculatorPro/releases/latest/download/MyCalculatorPro.apk"},
+            {9,R.drawable.promo_theme,"My Theme",
+             "Dark wallpapers, themes and fonts.","Open Now",
+             "https://github.com/Mashrafe0274/MyTheme/releases/latest/download/MyTheme.apk"},
         };
         for(int i=0;i<otherApps.length;i++){
-            final String appName=(String)otherApps[i][1];
-            final String actionLabel=(String)otherApps[i][3];
-            final String downloadUrl=(String)otherApps[i][4];
+            final int serialNo=(Integer)otherApps[i][0];
+            final String appName=(String)otherApps[i][2];
+            final String actionLabel=(String)otherApps[i][4];
+            final String downloadUrl=(String)otherApps[i][5];
             boolean play=actionLabel.equals("Play Now");
             LinearLayout promo=col();
             promo.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -3316,34 +3328,42 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams pp=lpW(); pp.bottomMargin=dp(11);
             root.addView(promo,pp);
 
-            TextView serial=tv(String.format(Locale.US,"%02d",i+1),11,true,
+            // Real logo, prominent (60dp, rounded); the serial is
+            // only a small 20dp badge overlaid on its top corner —
+            // never a big number square in place of the logo.
+            FrameLayout logoWrap=new FrameLayout(this);
+            logoWrap.setLayoutParams(lp(dp(66),dp(66)));
+            ImageView logo=new ImageView(this);
+            logo.setImageResource((Integer)otherApps[i][1]);
+            logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            FrameLayout.LayoutParams logoLp=new FrameLayout.LayoutParams(dp(60),dp(60));
+            logoLp.gravity=Gravity.CENTER;
+            logo.setLayoutParams(logoLp);
+            logo.setClipToOutline(true);
+            logo.setOutlineProvider(new ViewOutlineProvider(){
+                @Override public void getOutline(View view,Outline outline){
+                    outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),dp(14));
+                }
+            });
+            logo.setContentDescription(appName+" logo");
+            logoWrap.addView(logo);
+            TextView serial=tv(String.valueOf(serialNo),10.5f,true,
                     Color.parseColor("#052E16"));
             serial.setGravity(Gravity.CENTER);
             serial.setBackground(roundBg(Color.parseColor("#D4AF37"),
                     Color.parseColor("#D4AF37"),999));
-            pad(serial,9,3,9,3);
-            promo.addView(serial);
-            gap(promo,10);
-
-            ImageView logo=new ImageView(this);
-            logo.setImageResource((Integer)otherApps[i][0]);
-            logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            logo.setLayoutParams(lp(dp(76),dp(76)));
-            logo.setClipToOutline(true);
-            logo.setOutlineProvider(new ViewOutlineProvider(){
-                @Override public void getOutline(View view,Outline outline){
-                    outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),dp(18));
-                }
-            });
-            logo.setContentDescription(appName+" logo");
-            promo.addView(logo);
+            FrameLayout.LayoutParams badgeLp=new FrameLayout.LayoutParams(
+                    dp(20),dp(20),Gravity.TOP|Gravity.START);
+            serial.setLayoutParams(badgeLp);
+            logoWrap.addView(serial);
+            promo.addView(logoWrap);
             gap(promo,10);
 
             TextView promoName=tv(appName,17,true,Color.WHITE);
             promoName.setGravity(Gravity.CENTER);
             promo.addView(promoName);
             gap(promo,3);
-            TextView promoLine=tv((String)otherApps[i][2],12.5f,false,
+            TextView promoLine=tv((String)otherApps[i][3],12.5f,false,
                     Color.parseColor("#5ED6B2"));
             promoLine.setGravity(Gravity.CENTER);
             promo.addView(promoLine);
