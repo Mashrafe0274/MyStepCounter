@@ -33,7 +33,19 @@ import java.net.URL;
  *   notification permission is missing / notifications are blocked, nothing
  *   is marked and the next cycle tries again.
  * - Pending version + changelog + APK download URL are stored for the
- *   in-app bottom-sheet popup shown on app open.
+ *   in-app bottom-sheet popup shown immediately after the splash and
+ *   on every return to the foreground (resume) while it is pending.
+ *   Tapping বাতিল/Cancel only closes the sheet: the pending version is
+ *   kept, so the popup returns on the next open until the user updates
+ *   (or turns auto-check OFF / Stay ON). The same (already installed)
+ *   version never pops up: pending must be strictly newer.
+ * - GitHub API rate limit (403/429) is NOT reported as "no internet":
+ *   a fallback reads the latest tag from the github.com
+ *   /releases/latest redirect (not the rate-limited API), extracts
+ *   only the encoded MSC1 block from the release page, and points the
+ *   in-app download at the fixed asset name. If even that fails, a
+ *   manual check says so distinctly and still offers any already
+ *   known pending version. Automatic checks stay silent offline.
  * - Release body must NOT show a readable changelog on GitHub (user rule
  *   2026-12-30). The body is only a title line plus an encoded block:
  *   {@code # <!--MSC1:<base64 of the numbered Bangla changelog lines>-->}
@@ -128,6 +140,85 @@ public class UpdateChecker {
         }
     }
 
+    /** Error prefix when GitHub's API rate limit blocked the check and
+     *  the non-API fallback could not complete either. Optionally
+     *  followed by ":<reset epoch seconds>". */
+    public static final String ERROR_RATE_LIMIT="RATE_LIMIT";
+
+    /** Fixed release asset name (every release uploads exactly this). */
+    public static final String APK_ASSET_NAME="MyStepCounter.apk";
+
+    /**
+     * Changelog items for the popup: ONLY the decoded MSC1 block, in
+     * order, with NO item cap (the sheet scrolls and numbers them
+     * serially). A readable/plain release body yields no items, so
+     * version history never shows outside the popup. Empty list means
+     * the caller shows its generic line.
+     */
+    public static java.util.List<String> parseChangelogItems(String body){
+        java.util.List<String> items=new java.util.ArrayList<>();
+        String decoded=decodeChangelogBody(body);
+        if(decoded==null) return items;
+        for(String raw:decoded.split("\n")){
+            String line=raw.trim();
+            if(line.isEmpty()||line.startsWith("#")) continue;
+            line=line.replaceFirst("^[-*•]\\s*","")
+                     .replaceFirst("^[\\d০-৯]+[.)]\\s*","");
+            line=line.replace("**","").trim();
+            if(!line.isEmpty()) items.add(line);
+        }
+        return items;
+    }
+
+    /** True for a GitHub API rate-limit response (primary 403 with
+     *  remaining=0 / "rate limit" body, or 429 / secondary limit with
+     *  Retry-After). Other 403s are not rate limits. */
+    public static boolean isRateLimitResponse(int code,String remaining,
+                                              String retryAfter,String body){
+        if(code==429) return true;
+        if(code!=403) return false;
+        if(remaining!=null&&remaining.trim().equals("0")) return true;
+        if(retryAfter!=null&&!retryAfter.trim().isEmpty()) return true;
+        return body!=null&&body.toLowerCase(java.util.Locale.US)
+                .contains("rate limit");
+    }
+
+    /** Tag from a /releases/latest redirect Location
+     *  (".../releases/tag/v2.11" or relative), or null. */
+    public static String tagFromReleaseLocation(String location){
+        if(location==null) return null;
+        String marker="/releases/tag/";
+        int i=location.indexOf(marker);
+        if(i<0) return null;
+        String tag=location.substring(i+marker.length());
+        int cut=tag.length();
+        for(char c:new char[]{'/','?','#'}) {
+            int j=tag.indexOf(c);
+            if(j>=0&&j<cut) cut=j;
+        }
+        tag=tag.substring(0,cut).trim();
+        try{ tag=java.net.URLDecoder.decode(tag,"UTF-8"); }
+        catch(Exception ignored){}
+        return tag.isEmpty()?null:tag;
+    }
+
+    /**
+     * Extract ONLY the encoded MSC1 block from release-page HTML
+     * (where it may sit inside embedded JSON as
+     * \u003c!--MSC1:...--\u003e) and return it in canonical
+     * {@code <!--MSC1:...-->} form, or null. Readable page text is
+     * never returned/stored. The payload must Base64-decode to
+     * non-empty text, exactly as {@link #decodeChangelogBody} checks.
+     */
+    public static String extractMsc1Body(String html){
+        if(html==null) return null;
+        java.util.regex.Matcher m=java.util.regex.Pattern
+                .compile("MSC1:([A-Za-z0-9+/=]{20,})").matcher(html);
+        if(!m.find()) return null;
+        String body="<!--MSC1:"+m.group(1)+"-->";
+        return decodeChangelogBody(body)!=null?body:null;
+    }
+
     public interface Callback{ void done(boolean ok,String latestTag,String url,String error); }
 
     /** Raw "look automatically" toggle, ignoring Stay. */
@@ -182,7 +273,24 @@ public class UpdateChecker {
     public static boolean shouldShowPendingPopup(Context ctx){
         if(!autoCheckOn(ctx)) return false;
         String pending=pendingVersion(ctx);
-        return !pending.isEmpty() && isNewer(ctx,pending);
+        if(pending.isEmpty()) return false;
+        if(!isNewer(ctx,pending)){
+            // Same/older version (e.g. just installed): never pop up
+            // for it again; drop the stale pending record at once
+            // instead of waiting for the next successful check.
+            clearPending(ctx);
+            return false;
+        }
+        return true;
+    }
+
+    /** Drop the stored pending update (installed / no longer newer). */
+    public static void clearPending(Context ctx){
+        Prefs.sp(ctx).edit()
+                .remove("pending_version").remove("pending_changelog")
+                .remove("pending_apk_url").remove("pending_release_url")
+                .remove("pending_apk_size").remove("pending_apk_digest")
+                .apply();
     }
 
     // ---- download / install state machine ----------------------------
@@ -392,12 +500,35 @@ public class UpdateChecker {
     public static void checkManual(final Context ctx,final ManualCallback cb){
         final Context app=ctx.getApplicationContext();
         checkInternal(app,true,(ok,tag,url,err)->{
+            boolean bn=Prefs.bn(app);
             boolean newer=ok&&tag!=null&&isNewer(app,tag);
             String message;
-            boolean bn=Prefs.bn(app);
             if(!ok){
-                message=bn?"Update চেক করা যায়নি। Internet চালু আছে কিনা দেখে আবার চেষ্টা করুন।"
-                        :"Could not check for updates. Check your internet and try again.";
+                // Fallback to the already-known pending version: the
+                // sheet (with in-app download) can still be offered
+                // even when this check itself could not complete.
+                String pending=pendingVersion(app);
+                boolean pendingNewer=!pending.isEmpty()&&isNewer(app,pending);
+                if(pendingNewer){ newer=true; tag=pending; }
+                boolean rateLimited=err!=null
+                        &&err.startsWith(ERROR_RATE_LIMIT);
+                if(rateLimited){
+                    long mins=rateLimitMinutesLeft(err);
+                    String wait=mins>0
+                            ?(bn?" প্রায় "+bnDigits(mins)
+                                    +" মিনিট পরে আবার চেষ্টা করুন।"
+                                :" Try again in about "+mins+" minutes.")
+                            :(bn?" কিছুক্ষণ পরে আবার চেষ্টা করুন।"
+                                :" Try again in a little while.");
+                    message=bn?"GitHub-এর সাময়িক সীমা (rate limit) শেষ হয়ে গেছে — Internet ঠিক আছে, Update চেকটা এখন করা যাচ্ছে না।"+wait
+                            :"GitHub's temporary rate limit is used up — your internet is fine, the update check just cannot run right now."+wait;
+                }else{
+                    message=bn?"Update চেক করা যায়নি। Internet চালু আছে কিনা দেখে আবার চেষ্টা করুন।"
+                            :"Could not check for updates. Check your internet and try again.";
+                }
+                if(pendingNewer)
+                    message+=bn?" তবে আগের জানা নতুন version "+pending+" আছে — সেটাই দেখানো হচ্ছে।"
+                            :" The already-known new version "+pending+" is shown instead.";
             }else if(newer&&stayOn(app)){
                 message=bn?"নতুন version "+tag+" এসেছে, কিন্তু \"Stay\" চালু থাকায় Update-এর খবর দেখানো হচ্ছে না। চাইলে Stay বন্ধ করে Update করুন।"
                         :"Version "+tag+" is available, but Stay is ON so update alerts are off. Turn Stay off to update.";
@@ -414,95 +545,315 @@ public class UpdateChecker {
         });
     }
 
+    /** Minutes until the rate limit resets, from a
+     *  "RATE_LIMIT:<epochSeconds>" error; 0 if unknown/past. */
+    static long rateLimitMinutesLeft(String err){
+        if(err==null) return 0;
+        int i=err.indexOf(':');
+        if(i<0) return 0;
+        try{
+            long resetSec=Long.parseLong(err.substring(i+1).trim());
+            long leftSec=resetSec-System.currentTimeMillis()/1000L;
+            return leftSec>0?(leftSec+59)/60:0;
+        }catch(Exception e){ return 0; }
+    }
+
+    static String bnDigits(long n){
+        String d="০১২৩৪৫৬৭৮৯", s=String.valueOf(n);
+        StringBuilder sb=new StringBuilder();
+        for(char c:s.toCharArray())
+            sb.append(c>='0'&&c<='9'?d.charAt(c-'0'):c);
+        return sb.toString();
+    }
+
     /**
      * Check GitHub for the latest release on a background thread.
      * The callback (if any) is invoked exactly once, on that background
      * thread — post to a Handler before touching UI. Offline / any error:
-     * callback gets ok=false and nothing is shown to the user here.
-     * This is the automatic/background entry point: with auto-check
-     * OFF or Stay ON it posts no notification and the pending popup
-     * stays suppressed ({@link #shouldShowPendingPopup(Context)}).
+     * callback gets ok=false and nothing is shown to the user here
+     * (automatic checks stay silent; the next resume/background cycle
+     * retries). This is the automatic/background entry point: with
+     * auto-check OFF or Stay ON it posts no notification and the
+     * pending popup stays suppressed
+     * ({@link #shouldShowPendingPopup(Context)}).
      * For a user-tapped check use
      * {@link #checkManual(Context,ManualCallback)}.
+     * Concurrent calls (app open + resume + background alarm) are
+     * coalesced into ONE network check; every caller still gets its
+     * own exactly-once callback. That also protects the GitHub API
+     * rate limit from resume bursts.
      */
     public static void check(Context ctx,Callback cb){
         checkInternal(ctx,false,cb);
     }
 
+    private static final class Waiter{
+        final boolean manual; final Callback cb;
+        Waiter(boolean m,Callback c){ manual=m; cb=c; }
+    }
+    private static final java.util.List<Waiter> checkWaiters=
+            new java.util.ArrayList<>();
+    private static boolean checkInFlight=false;
+
     private static void checkInternal(Context ctx,final boolean manual,
                                       Callback cb){
         final Context app=ctx.getApplicationContext();
         refreshVersion(app);
+        synchronized(checkWaiters){
+            checkWaiters.add(new Waiter(manual,cb));
+            if(checkInFlight) return; // join the running check
+            checkInFlight=true;
+        }
         new Thread(()->{
-            HttpURLConnection con=null;
+            boolean ok=false; String tag=null,url=null,error=null;
             try{
-                URL u=new URL("https://api.github.com/repos/"+GITHUB_OWNER+"/"+GITHUB_REPO+"/releases/latest");
-                con=(HttpURLConnection)u.openConnection();
-                con.setConnectTimeout(10000); con.setReadTimeout(10000);
-                con.setUseCaches(false);
-                con.setRequestProperty("Cache-Control","no-cache");
-                con.setRequestProperty("Accept","application/vnd.github+json");
-                con.setRequestProperty("User-Agent","MyStepCounter/"+currentVersion(app));
-                int code=con.getResponseCode();
-                if(code!=200){ if(cb!=null) cb.done(false,null,null,"HTTP "+code); return; }
-                StringBuilder sb=new StringBuilder();
-                try(BufferedReader br=new BufferedReader(
-                        new InputStreamReader(con.getInputStream(),"UTF-8"))){
-                    String line;
-                    while((line=br.readLine())!=null) sb.append(line);
-                }
-                JSONObject o=new JSONObject(sb.toString());
-                String tag=o.optString("tag_name","");
-                String url=o.optString("html_url","");
-                String body=o.optString("body","");
-                String apkUrl=""; long apkSize=0; String apkDigest="";
-                JSONArray assets=o.optJSONArray("assets");
-                if(assets!=null){
-                    for(int i=0;i<assets.length();i++){
-                        JSONObject a=assets.getJSONObject(i);
-                        if(a.optString("name","").toLowerCase().endsWith(".apk")){
-                            apkUrl=a.optString("browser_download_url","");
-                            // Expected size + SHA-256 digest from GitHub, so a
-                            // corrupted/truncated download is detected exactly
-                            // instead of failing later as "invalid/corrupt".
-                            apkSize=a.optLong("size",0);
-                            apkDigest=a.optString("digest","");
-                            break;
-                        }
-                    }
-                }
-                boolean newer=isNewer(app,tag);
-                SharedPreferences.Editor ed=Prefs.sp(app).edit()
-                        .putLong("update_last_check",System.currentTimeMillis())
-                        .putString("update_latest",tag)
-                        .putString("update_url",url);
-                if(newer){
-                    ed.putString("pending_version",tag)
-                      .putString("pending_changelog",body)
-                      .putString("pending_apk_url",apkUrl)
-                      .putLong("pending_apk_size",apkSize)
-                      .putString("pending_apk_digest",apkDigest)
-                      .putString("pending_release_url",url);
-                }else{
-                    ed.remove("pending_version").remove("pending_changelog")
-                      .remove("pending_apk_url").remove("pending_release_url")
-                      .remove("pending_apk_size").remove("pending_apk_digest");
-                }
-                ed.apply();
-                // Manual checks report via their callback message and
-                // must not also fire a system notification (e.g. with
-                // Stay ON). Automatic checks notify only while
-                // auto-check is still ON at this moment (the user may
-                // have toggled it OFF / Stay ON during the fetch).
-                if(newer&&!manual&&autoCheckOn(app)) notifyOnce(app,tag);
-                if(cb!=null) cb.done(true,tag,url,null);
+                String[] r=fetchLatest(app); // {tag,url} or throws
+                ok=true; tag=r[0]; url=r[1];
+            }catch(CheckFailure f){
+                error=f.getMessage();
             }catch(Exception e){
                 // No internet etc: stay silent, retry next cycle.
-                if(cb!=null) cb.done(false,null,null,e.getMessage());
-            }finally{
-                if(con!=null) con.disconnect();
+                error=e.getMessage();
             }
+            java.util.List<Waiter> waiters;
+            synchronized(checkWaiters){
+                waiters=new java.util.ArrayList<>(checkWaiters);
+                checkWaiters.clear();
+                checkInFlight=false;
+            }
+            // Notify once if any automatic waiter joined and auto-check
+            // is still ON now (user may have toggled it during fetch).
+            // A purely manual check never posts a system notification.
+            boolean anyAuto=false;
+            for(Waiter w:waiters) if(!w.manual) anyAuto=true;
+            if(ok&&anyAuto&&tag!=null&&isNewer(app,tag)&&autoCheckOn(app))
+                notifyOnce(app,tag);
+            for(Waiter w:waiters)
+                if(w.cb!=null) w.cb.done(ok,tag,url,error);
         }).start();
+    }
+
+    private static final class CheckFailure extends Exception{
+        CheckFailure(String m){ super(m); }
+    }
+
+    /**
+     * Fetch + store the latest release. Returns {tag, releaseUrl}.
+     * Primary path: GitHub API (asset size + SHA-256 digest included).
+     * On an API rate limit: non-API fallback (see
+     * {@link #fetchLatestFallback}). Throws CheckFailure with
+     * {@link #ERROR_RATE_LIMIT} when rate-limited and the fallback
+     * also fails, so callers can say that distinctly.
+     */
+    private static String[] fetchLatest(Context app) throws Exception{
+        HttpURLConnection con=null;
+        try{
+            URL u=new URL("https://api.github.com/repos/"+GITHUB_OWNER+"/"+GITHUB_REPO+"/releases/latest");
+            con=(HttpURLConnection)u.openConnection();
+            con.setConnectTimeout(10000); con.setReadTimeout(10000);
+            con.setUseCaches(false);
+            con.setRequestProperty("Cache-Control","no-cache");
+            con.setRequestProperty("Accept","application/vnd.github+json");
+            con.setRequestProperty("User-Agent","MyStepCounter/"+currentVersion(app));
+            int code=con.getResponseCode();
+            if(code!=200){
+                String errBody=readLimited(con.getErrorStream(),8192);
+                if(isRateLimitResponse(code,
+                        con.getHeaderField("X-RateLimit-Remaining"),
+                        con.getHeaderField("Retry-After"),errBody)){
+                    String reset=con.getHeaderField("X-RateLimit-Reset");
+                    try{
+                        return fetchLatestFallback(app);
+                    }catch(Exception fallbackFailed){
+                        throw new CheckFailure(ERROR_RATE_LIMIT
+                                +(reset!=null&&!reset.trim().isEmpty()
+                                        ?":"+reset.trim():""));
+                    }
+                }
+                throw new CheckFailure("HTTP "+code);
+            }
+            StringBuilder sb=new StringBuilder();
+            try(BufferedReader br=new BufferedReader(
+                    new InputStreamReader(con.getInputStream(),"UTF-8"))){
+                String line;
+                while((line=br.readLine())!=null) sb.append(line);
+            }
+            JSONObject o=new JSONObject(sb.toString());
+            String tag=o.optString("tag_name","");
+            String url=o.optString("html_url","");
+            String body=o.optString("body","");
+            String apkUrl=""; long apkSize=0; String apkDigest="";
+            JSONArray assets=o.optJSONArray("assets");
+            if(assets!=null){
+                for(int i=0;i<assets.length();i++){
+                    JSONObject a=assets.getJSONObject(i);
+                    if(a.optString("name","").toLowerCase().endsWith(".apk")){
+                        apkUrl=a.optString("browser_download_url","");
+                        // Expected size + SHA-256 digest from GitHub, so a
+                        // corrupted/truncated download is detected exactly
+                        // instead of failing later as "invalid/corrupt".
+                        apkSize=a.optLong("size",0);
+                        apkDigest=a.optString("digest","");
+                        break;
+                    }
+                }
+            }
+            storeLatest(app,tag,url,body,apkUrl,apkSize,apkDigest);
+            return new String[]{tag,url};
+        }finally{
+            if(con!=null) con.disconnect();
+        }
+    }
+
+    /**
+     * Rate-limit fallback that does not use the GitHub API:
+     * 1) tag from the github.com /releases/latest redirect;
+     * 2) changelog = only the encoded MSC1 block extracted from the
+     *    release page (readable text is never stored/shown);
+     * 3) in-app download URL = the fixed asset name under that tag,
+     *    HEAD-checked so a missing asset is not offered;
+     * 4) size/digest: kept from the stored pending record when it is
+     *    the same tag; a lone sha256 digest on the release page is
+     *    used when unambiguous. Download verification still enforces
+     *    package + strictly newer versionCode + same signature, and
+     *    the SHA-256 hash whenever one is known.
+     */
+    private static String[] fetchLatestFallback(Context app)
+            throws Exception{
+        String base="https://github.com/"+GITHUB_OWNER+"/"+GITHUB_REPO;
+        HttpURLConnection con=null;
+        String tag=null;
+        try{
+            con=openGet(app,base+"/releases/latest");
+            con.setInstanceFollowRedirects(false);
+            int code=con.getResponseCode();
+            if(code>=300&&code<400)
+                tag=tagFromReleaseLocation(con.getHeaderField("Location"));
+        }finally{ if(con!=null) con.disconnect(); }
+        if(tag==null||tag.isEmpty())
+            throw new CheckFailure("fallback: no tag");
+        String url=base+"/releases/tag/"+tag;
+        String apkUrl=base+"/releases/download/"+tag+"/"+APK_ASSET_NAME;
+        if(!assetExists(app,apkUrl)) apkUrl="";
+        // Preserve size/digest already known for this exact tag.
+        long apkSize=0; String apkDigest="";
+        if(tag.equals(pendingVersion(app))){
+            apkSize=Prefs.sp(app).getLong("pending_apk_size",0);
+            String d=Prefs.sp(app).getString("pending_apk_digest","");
+            apkDigest=d==null?"":d;
+        }
+        String body="";
+        try{
+            String html=readUrlLimited(app,url,1024*1024);
+            String msc1=extractMsc1Body(html);
+            if(msc1!=null) body=msc1;
+            if(apkDigest.isEmpty()){
+                java.util.Set<String> digests=new java.util.HashSet<>();
+                java.util.regex.Matcher m=java.util.regex.Pattern
+                        .compile("sha256:([0-9a-fA-F]{64})").matcher(html);
+                while(m.find()) digests.add(m.group(1).toLowerCase(
+                        java.util.Locale.US));
+                if(digests.size()==1)
+                    apkDigest="sha256:"+digests.iterator().next();
+            }
+        }catch(Exception ignored){
+            // Tag + download still work; popup shows its generic line.
+        }
+        // Never let a partial fallback erase better data already
+        // stored for this same tag (changelog / download URL).
+        if(tag.equals(pendingVersion(app))){
+            if(body.isEmpty()){
+                String old=Prefs.sp(app)
+                        .getString("pending_changelog","");
+                body=old==null?"":old;
+            }
+            if(apkUrl.isEmpty()){
+                String old=Prefs.sp(app)
+                        .getString("pending_apk_url","");
+                apkUrl=old==null?"":old;
+            }
+        }
+        storeLatest(app,tag,url,body,apkUrl,apkSize,apkDigest);
+        return new String[]{tag,url};
+    }
+
+    private static HttpURLConnection openGet(Context app,String url)
+            throws Exception{
+        HttpURLConnection con=(HttpURLConnection)
+                new URL(url).openConnection();
+        con.setConnectTimeout(10000); con.setReadTimeout(10000);
+        con.setUseCaches(false);
+        con.setRequestProperty("Cache-Control","no-cache");
+        con.setRequestProperty("User-Agent",
+                "MyStepCounter/"+currentVersion(app));
+        return con;
+    }
+
+    /** HEAD the asset URL: 200 or a redirect to the signed download
+     *  means the fixed-name asset exists under this tag. */
+    private static boolean assetExists(Context app,String apkUrl){
+        HttpURLConnection con=null;
+        try{
+            con=openGet(app,apkUrl);
+            con.setRequestMethod("HEAD");
+            con.setInstanceFollowRedirects(false);
+            int code=con.getResponseCode();
+            return code==200||(code>=300&&code<400);
+        }catch(Exception e){
+            return false;
+        }finally{ if(con!=null) con.disconnect(); }
+    }
+
+    private static String readUrlLimited(Context app,String url,int max)
+            throws Exception{
+        HttpURLConnection con=openGet(app,url);
+        try{
+            if(con.getResponseCode()!=200)
+                throw new CheckFailure("HTTP "+con.getResponseCode());
+            String text=readLimited(con.getInputStream(),max);
+            return text==null?"":text;
+        }finally{ con.disconnect(); }
+    }
+
+    private static String readLimited(java.io.InputStream in,int max){
+        if(in==null) return null;
+        try{
+            java.io.ByteArrayOutputStream out=
+                    new java.io.ByteArrayOutputStream();
+            byte[] buf=new byte[8192]; int n;
+            while(out.size()<max&&(n=in.read(buf,0,
+                    Math.min(buf.length,max-out.size())))!=-1)
+                out.write(buf,0,n);
+            return out.toString("UTF-8");
+        }catch(Exception e){
+            return null;
+        }finally{
+            try{ in.close(); }catch(Exception ignored){}
+        }
+    }
+
+    /** Store the latest-release result; pending only when strictly
+     *  newer than the installed version (same version never pops). */
+    private static void storeLatest(Context app,String tag,String url,
+            String body,String apkUrl,long apkSize,String apkDigest){
+        boolean newer=isNewer(app,tag);
+        SharedPreferences.Editor ed=Prefs.sp(app).edit()
+                .putLong("update_last_check",System.currentTimeMillis())
+                .putString("update_latest",tag)
+                .putString("update_url",url);
+        if(newer){
+            ed.putString("pending_version",tag)
+              .putString("pending_changelog",body==null?"":body)
+              .putString("pending_apk_url",apkUrl)
+              .putLong("pending_apk_size",apkSize)
+              .putString("pending_apk_digest",apkDigest)
+              .putString("pending_release_url",url);
+        }else{
+            ed.remove("pending_version").remove("pending_changelog")
+              .remove("pending_apk_url").remove("pending_release_url")
+              .remove("pending_apk_size").remove("pending_apk_digest");
+        }
+        ed.apply();
     }
 
     /**

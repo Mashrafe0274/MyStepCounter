@@ -75,6 +75,14 @@ public class MainActivity extends Activity {
     // Edit Details draft state is declared with the form code below.
     final Handler handler=new Handler(Looper.getMainLooper());
     boolean resumed=false;
+    // Update popup on resume: true after onStop, so returning to the
+    // foreground (next open) re-shows a pending update the user
+    // cancelled with বাতিল/Cancel and re-checks for a newer one.
+    boolean appWasStopped=false;
+    boolean updatePopupDeferred=false;
+    boolean updatePopupExplicitDeferred=false;
+    boolean permAskDeferred=false;
+    long lastAutoUpdateCheckAt=0;
     boolean refreshChain=false;
     boolean themeDark=true;
     boolean searchFocus=false;
@@ -196,6 +204,27 @@ public class MainActivity extends Activity {
         StepWidget.updateAllNow(this);
         StepService.refreshNotification(this);
         scheduleRefresh();
+        // Resume = next open: a pending update (e.g. cancelled with
+        // বাতিল last time) pops up again at once, and a fresh check
+        // runs so a release published while we were in the background
+        // is found immediately — not only on process restart or the
+        // 15-minute background alarm. Checks are coalesced in
+        // UpdateChecker, and a known pending popup needs no network.
+        if(splashDone&&(appWasStopped||updatePopupDeferred
+                ||updatePopupExplicitDeferred)){
+            boolean explicit=updatePopupExplicitDeferred;
+            appWasStopped=false;
+            updatePopupDeferred=false;
+            updatePopupExplicitDeferred=false;
+            handler.post(()->{
+                maybeShowUpdateSheet(explicit);
+                if(!updateSheetShowing) maybeAutoUpdateCheck();
+            });
+        }
+    }
+    @Override protected void onStop(){
+        super.onStop();
+        appWasStopped=true;
     }
     @Override public void onConfigurationChanged(
             android.content.res.Configuration newConfig){
@@ -211,7 +240,10 @@ public class MainActivity extends Activity {
         // would suppress the automatic popup.
         boolean explicit=intent!=null
                 &&intent.getBooleanExtra(UpdateChecker.EXTRA_OPEN_UPDATE,false);
-        handler.postDelayed(()->maybeShowUpdateSheet(explicit),300);
+        // Immediate: no artificial delay. If we are not resumed yet,
+        // maybeShowUpdateSheet defers to onResume instead of showing
+        // a dialog over a paused activity.
+        handler.post(()->maybeShowUpdateSheet(explicit));
     }
     void checkInstallResult(){
         int st=InstallReceiver.lastStatus(this);
@@ -221,7 +253,7 @@ public class MainActivity extends Activity {
             if(InstallReceiver.isFailure(st)){
                 // Install cancelled/failed: Update can be retried at once.
                 if(sheetUpdateBtn!=null) sheetUpdateBtn.setEnabled(true);
-                if(sheetLaterBtn!=null) sheetLaterBtn.setEnabled(true);
+                if(sheetDismissBtn!=null) sheetDismissBtn.setEnabled(true);
                 if(sheetCancelBtn!=null) sheetCancelBtn.setVisibility(View.GONE);
                 if(sheetProgressLabel!=null)
                     sheetProgressLabel.setText(t("Install বাতিল/হয়নি — আবার Update চাপলে আবার চেষ্টা হবে।",
@@ -461,8 +493,16 @@ public class MainActivity extends Activity {
     private void maybeAutoUpdateCheck(){
         UpdateChecker.scheduleBackground(this);
         if(!UpdateChecker.autoCheckOn(this)) return;
+        // Debounce only duplicate triggers within seconds (create +
+        // resume + splash); a real return to the app always re-checks.
+        // Offline/rate-limit failures stay silent here — a known
+        // pending popup is shown from stored data regardless.
+        long now=System.currentTimeMillis();
+        if(now-lastAutoUpdateCheckAt<10000) return;
+        lastAutoUpdateCheckAt=now;
         UpdateChecker.check(this,(ok,tag,url,err)->{
-            if(ok && UpdateChecker.isNewer(this,tag)) handler.post(this::maybeShowUpdateSheet);
+            if(ok && UpdateChecker.isNewer(this,tag))
+                handler.post(this::maybeShowUpdateSheet);
         });
     }
 
@@ -3776,10 +3816,12 @@ public class MainActivity extends Activity {
         Toast.makeText(this,t("Update চেক করা হচ্ছে…","Checking for updates…"),Toast.LENGTH_SHORT).show();
         UpdateChecker.checkManual(this,(ok,newer,tag,url,err,message)->handler.post(()->{
             render();
-            if(ok&&newer&&!UpdateChecker.stayOn(this)){
-                // Manual check found one: show the sheet (message in toast).
+            if(newer&&!UpdateChecker.stayOn(this)){
+                // Manual check found one — or the check was blocked
+                // (rate limit/offline) but a pending version is already
+                // known: either way show the sheet, message in toast.
                 Toast.makeText(this,message,Toast.LENGTH_LONG).show();
-                showUpdateSheet(tag);
+                if(!updateSheetShowing) showUpdateSheet(tag);
             }else{
                 // Always a result message — including Stay ON.
                 infoDialog("App Update",message);
@@ -6058,11 +6100,17 @@ public class MainActivity extends Activity {
         }else if(screen.equals("setup")) screen="home";
         pendingAnim=true;
         render();
-        if(sp().getBoolean("setup_done",false))
-            handler.postDelayed(this::maybeAutoAskActivityPermission,600);
+        // Pending update pops up as soon as the splash ends — no
+        // extra delay. The one-time permission ask waits until the
+        // sheet is dismissed so dialogs never stack.
         boolean explicit=getIntent()!=null
                 &&getIntent().getBooleanExtra(UpdateChecker.EXTRA_OPEN_UPDATE,false);
-        handler.postDelayed(()->maybeShowUpdateSheet(explicit),450);
+        maybeShowUpdateSheet(explicit);
+        if(sp().getBoolean("setup_done",false)){
+            if(updateSheetShowing) permAskDeferred=true;
+            else handler.postDelayed(
+                    this::maybeAutoAskActivityPermission,600);
+        }
     }
     // ---------- EDIT DETAILS (one page, one Save) ----------
     // Draft survives re-renders (photo picker, unit toggle) via watchers.
@@ -6438,49 +6486,38 @@ public class MainActivity extends Activity {
 
     // ---------- UPDATE BOTTOM SHEET ----------
     boolean updateSheetShowing=false;
-    Button sheetUpdateBtn,sheetLaterBtn,sheetCancelBtn;
+    Button sheetUpdateBtn,sheetDismissBtn,sheetCancelBtn;
     TextView sheetProgressLabel;
     long sheetDownloadToken=0;
     void maybeShowUpdateSheet(){ maybeShowUpdateSheet(false); }
     void maybeShowUpdateSheet(boolean explicitTap){
-        if(updateSheetShowing||!splashDone) return;
+        if(updateSheetShowing) return;
+        if(!splashDone) return; // afterSplash shows it immediately
+        if(!resumed){
+            // Check finished / notification tapped while paused or
+            // stopped: show on the next resume, never in background.
+            updatePopupDeferred=true;
+            if(explicitTap) updatePopupExplicitDeferred=true;
+            return;
+        }
         String pending=UpdateChecker.pendingVersion(this);
-        if(pending.isEmpty()||!UpdateChecker.isNewer(this,pending)) return;
+        if(pending.isEmpty()) return;
+        if(!UpdateChecker.isNewer(this,pending)){
+            // Same/older version never pops up (e.g. just installed).
+            UpdateChecker.clearPending(this);
+            return;
+        }
         // Automatic popup respects auto-check OFF / Stay ON; an explicit
         // notification tap is the user asking, so it bypasses that gate.
         if(!explicitTap&&!UpdateChecker.shouldShowPendingPopup(this)) return;
         showUpdateSheet(pending);
     }
     java.util.List<String> parseChangelog(String body){
-        java.util.List<String> items=new ArrayList<>();
-        // Preferred: hidden encoded block (<!--MSC1:base64-->) so the
-        // GitHub release page shows no readable version history; the
-        // decoded numbered list appears only in this popup.
-        String decoded=UpdateChecker.decodeChangelogBody(body);
-        if(decoded!=null){
-            for(String raw:decoded.split("\n")){
-                String line=raw.trim();
-                if(line.isEmpty()||line.startsWith("#")) continue;
-                line=line.replaceFirst("^[-*•]\\s*","")
-                         .replaceFirst("^[\\d০-৯]+[.)]\\s*","");
-                line=line.replace("**","").trim();
-                if(!line.isEmpty()) items.add(line);
-                if(items.size()>=12) break;
-            }
-        }else if(body!=null){
-            // Legacy plain release body: take numbered/bulleted lines only,
-            // so a title line ("My Step Counter Version 1.5") or prose
-            // never becomes a changelog item.
-            for(String raw:body.split("\n")){
-                String line=raw.trim();
-                if(!line.matches("^([-*•]|\\d+[.)]|[০-৯]+[.)])\\s+.*")) continue;
-                line=line.replaceFirst("^[-*•]\\s*","")
-                         .replaceFirst("^[\\d০-৯]+[.)]\\s*","");
-                line=line.replace("**","").trim();
-                if(!line.isEmpty()) items.add(line);
-                if(items.size()>=12) break;
-            }
-        }
+        // ONLY the decoded MSC1 block, every item, no cap — the sheet
+        // scrolls and numbers them serially (Bangla numerals in
+        // Bangla mode). Readable release-body text never shows here.
+        java.util.List<String> items=
+                UpdateChecker.parseChangelogItems(body);
         if(items.isEmpty())
             items.add(t("নতুন version-এ উন্নতি ও সমস্যা ঠিক করা হয়েছে।",
                     "Improvements and fixes in the new version."));
@@ -6504,13 +6541,17 @@ public class MainActivity extends Activity {
         // Scrollable changelog: buttons below stay reachable however
         // long the list / large the text.
         ScrollView changelogScroll=new ScrollView(this);
+        changelogScroll.setVerticalScrollBarEnabled(true);
+        changelogScroll.setScrollbarFadingEnabled(false);
         LinearLayout changelogBox=col();
         java.util.List<String> items=parseChangelog(sp().getString("pending_changelog",""));
         for(int i=0;i<items.size();i++){
             LinearLayout line=row();
             LinearLayout.LayoutParams p=lpW(); p.bottomMargin=dp(8);
             line.setLayoutParams(p);
-            line.addView(tv(bnNum(String.valueOf(i+1))+".",14,true,ACCENT2),new LinearLayout.LayoutParams(dp(30),-2));
+            int serialW=dp(30+Math.max(0,
+                    String.valueOf(items.size()).length()-2)*11);
+            line.addView(tv(bnNum(String.valueOf(i+1))+".",14,true,ACCENT2),new LinearLayout.LayoutParams(serialW,-2));
             line.addView(tv(items.get(i),14,false,TEXT),new LinearLayout.LayoutParams(0,-2,1f));
             changelogBox.addView(line);
         }
@@ -6531,14 +6572,17 @@ public class MainActivity extends Activity {
         sheet.addView(progressBox);
         gap(sheet,14);
         LinearLayout btnRow=row();
-        Button later=btn("Later",false);
-        later.setOnClickListener(v->dialog.dismiss());
-        btnRow.addView(later,new LinearLayout.LayoutParams(0,-2,1f));
+        // বাতিল/Cancel (never "Later"): closes the sheet only. The
+        // pending version is kept, so the popup returns on the next
+        // open/resume until the user updates.
+        Button dismiss=btn(t("বাতিল","Cancel"),false);
+        dismiss.setOnClickListener(v->dialog.dismiss());
+        btnRow.addView(dismiss,new LinearLayout.LayoutParams(0,-2,1f));
         gapH(btnRow,10);
         Button update=btn(t("⬇️ Update করুন","⬇️ Update"),true);
         btnRow.addView(update,new LinearLayout.LayoutParams(0,-2,1f));
         sheet.addView(btnRow,lpW());
-        sheetUpdateBtn=update; sheetLaterBtn=later; sheetProgressLabel=progressLabel;
+        sheetUpdateBtn=update; sheetDismissBtn=dismiss; sheetProgressLabel=progressLabel;
         Button cancelDl=btn(t("Download বাতিল করুন","Cancel download"),false);
         sheetCancelBtn=cancelDl;
         cancelDl.setVisibility(View.GONE);
@@ -6547,7 +6591,7 @@ public class MainActivity extends Activity {
         cancelDl.setOnClickListener(v->{
             UpdateChecker.cancelDownload(this,sheetDownloadToken);
             cancelDl.setVisibility(View.GONE);
-            update.setEnabled(true); later.setEnabled(true);
+            update.setEnabled(true); dismiss.setEnabled(true);
             dialog.setCancelable(true);
             progressLabel.setText(t("Download বাতিল করা হয়েছে।","Download cancelled."));
         });
@@ -6580,17 +6624,22 @@ public class MainActivity extends Activity {
                 return;
             }
             sheetDownloadToken=token;
-            update.setEnabled(false); later.setEnabled(false);
+            update.setEnabled(false); dismiss.setEnabled(false);
             cancelDl.setVisibility(View.VISIBLE);
             dialog.setCancelable(false); // Back won't strand a running download
             progressBox.setVisibility(View.VISIBLE);
-            downloadAndInstall(apkUrl,token,bar,progressLabel,dialog,update,later,cancelDl);
+            downloadAndInstall(apkUrl,token,bar,progressLabel,dialog,update,dismiss,cancelDl);
         });
         dialog.setContentView(sheet);
         dialog.setOnDismissListener(d->{
             updateSheetShowing=false;
-            sheetUpdateBtn=null; sheetLaterBtn=null; sheetCancelBtn=null;
+            sheetUpdateBtn=null; sheetDismissBtn=null; sheetCancelBtn=null;
             sheetProgressLabel=null;
+            if(permAskDeferred){
+                permAskDeferred=false;
+                handler.postDelayed(
+                        this::maybeAutoAskActivityPermission,400);
+            }
         });
         android.view.Window win=dialog.getWindow();
         if(win!=null){
@@ -6604,7 +6653,7 @@ public class MainActivity extends Activity {
     }
     void downloadAndInstall(String apkUrl,long token,android.widget.ProgressBar bar,
                             TextView label,android.app.Dialog dialog,
-                            Button update,Button later,Button cancelDl){
+                            Button update,Button dismiss,Button cancelDl){
         new Thread(()->{
             // Per-token file: a cancelled thread can never clobber a retry.
             java.io.File out=new java.io.File(getCacheDir(),"update-"+token+".apk");
@@ -6749,7 +6798,7 @@ public class MainActivity extends Activity {
                         UpdateChecker.finishDownload(this,token);
                         label.setText(t("❌ Download হয়নি। Internet দেখে আবার Update চাপুন।",
                                 "❌ Download failed. Check internet and tap Update again."));
-                        update.setEnabled(true); later.setEnabled(true);
+                        update.setEnabled(true); dismiss.setEnabled(true);
                         cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
                     });
                     return;
@@ -6779,7 +6828,7 @@ public class MainActivity extends Activity {
                     UpdateChecker.finishDownload(this,token);
                     out.delete(); // never keep a bad file for the next tap
                     label.setText("❌ "+stripErrorKind(error));
-                    update.setEnabled(true); later.setEnabled(true);
+                    update.setEnabled(true); dismiss.setEnabled(true);
                     cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
                     Toast.makeText(this,stripErrorKind(error),Toast.LENGTH_LONG).show();
                     return;
@@ -6788,7 +6837,7 @@ public class MainActivity extends Activity {
                 label.setText(t("✅ যাচাই ঠিক আছে। Install হচ্ছে…",
                         "✅ Verified. Installing…"));
                 cancelDl.setVisibility(View.GONE); dialog.setCancelable(true);
-                later.setEnabled(true);
+                dismiss.setEnabled(true);
                 if(!installApk(out)){
                     UpdateChecker.resetAfterInstallResult(this,0);
                     update.setEnabled(true);
