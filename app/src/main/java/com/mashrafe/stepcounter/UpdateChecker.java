@@ -41,9 +41,11 @@ import java.net.URL;
  *   version never pops up: pending must be strictly newer.
  * - GitHub API rate limit (403/429) is NOT reported as "no internet":
  *   a fallback reads the latest tag from the github.com
- *   /releases/latest redirect (not the rate-limited API), extracts
- *   only the encoded MSC1 block from the release page, and points the
- *   in-app download at the fixed asset name. If even that fails, a
+ *   /releases/latest redirect (not the rate-limited API), the encoded
+ *   MSC1 block from the repo's update-info.txt (tag-matched, still
+ *   encoded only), the asset SHA-256 from the expanded-assets
+ *   fragment, and points the in-app download at the fixed asset
+ *   name. If even that fails, a
  *   manual check says so distinctly and still offers any already
  *   known pending version. Automatic checks stay silent offline.
  * - Release body must NOT show a readable changelog on GitHub (user rule
@@ -217,6 +219,23 @@ public class UpdateChecker {
         if(!m.find()) return null;
         String body="<!--MSC1:"+m.group(1)+"-->";
         return decodeChangelogBody(body)!=null?body:null;
+    }
+
+    /**
+     * MSC1 body from the repo's update-info.txt fallback file:
+     * first line is the release tag, then the encoded block only.
+     * Returns null unless the file's tag matches {@code expectedTag}
+     * exactly, so a stale file can never show another version's
+     * changelog. (The rendered release page strips the HTML comment,
+     * so it cannot serve as the fallback changelog source — verified
+     * live 2026-12-31.)
+     */
+    public static String msc1FromUpdateInfo(String text,String expectedTag){
+        if(text==null||expectedTag==null) return null;
+        String[] lines=text.split("\n",2);
+        if(lines.length<2) return null;
+        if(compareVersions(lines[0].trim(),expectedTag)!=0) return null;
+        return extractMsc1Body(lines[1]);
     }
 
     public interface Callback{ void done(boolean ok,String latestTag,String url,String error); }
@@ -708,13 +727,16 @@ public class UpdateChecker {
     /**
      * Rate-limit fallback that does not use the GitHub API:
      * 1) tag from the github.com /releases/latest redirect;
-     * 2) changelog = only the encoded MSC1 block extracted from the
-     *    release page (readable text is never stored/shown);
+     * 2) changelog = only the encoded MSC1 block from the repo's
+     *    update-info.txt, used only when its tag matches (readable
+     *    text is never stored/shown; the rendered release page strips
+     *    the comment, so it cannot provide it);
      * 3) in-app download URL = the fixed asset name under that tag,
      *    HEAD-checked so a missing asset is not offered;
      * 4) size/digest: kept from the stored pending record when it is
-     *    the same tag; a lone sha256 digest on the release page is
-     *    used when unambiguous. Download verification still enforces
+     *    the same tag; otherwise the lone sha256 digest in the
+     *    expanded-assets fragment is used when unambiguous.
+     *    Download verification still enforces
      *    package + strictly newer versionCode + same signature, and
      *    the SHA-256 hash whenever one is known.
      */
@@ -744,20 +766,29 @@ public class UpdateChecker {
         }
         String body="";
         try{
-            String html=readUrlLimited(app,url,1024*1024);
-            String msc1=extractMsc1Body(html);
+            String info=readUrlLimited(app,
+                    "https://raw.githubusercontent.com/"+GITHUB_OWNER
+                            +"/"+GITHUB_REPO+"/main/update-info.txt",
+                    256*1024);
+            String msc1=msc1FromUpdateInfo(info,tag);
             if(msc1!=null) body=msc1;
-            if(apkDigest.isEmpty()){
+        }catch(Exception ignored){
+            // Preserved/generic changelog below still applies.
+        }
+        if(apkDigest.isEmpty()){
+            try{
+                String frag=readUrlLimited(app,base
+                        +"/releases/expanded_assets/"+tag,256*1024);
                 java.util.Set<String> digests=new java.util.HashSet<>();
                 java.util.regex.Matcher m=java.util.regex.Pattern
-                        .compile("sha256:([0-9a-fA-F]{64})").matcher(html);
+                        .compile("sha256:([0-9a-fA-F]{64})").matcher(frag);
                 while(m.find()) digests.add(m.group(1).toLowerCase(
                         java.util.Locale.US));
                 if(digests.size()==1)
                     apkDigest="sha256:"+digests.iterator().next();
+            }catch(Exception ignored){
+                // Signature + version checks still enforce safety.
             }
-        }catch(Exception ignored){
-            // Tag + download still work; popup shows its generic line.
         }
         // Never let a partial fallback erase better data already
         // stored for this same tag (changelog / download URL).

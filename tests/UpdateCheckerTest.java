@@ -75,6 +75,17 @@ public class UpdateCheckerTest {
                 "no MSC1 in page -> null");
         check(UpdateChecker.extractMsc1Body(null)==null,"null html -> null");
 
+        // update-info.txt fallback: tag must match exactly
+        String info="v9.9\n<!--MSC1:"+b64+"-->\n";
+        check(UpdateChecker.msc1FromUpdateInfo(info,"v9.9")!=null,
+                "update-info matching tag accepted");
+        check(UpdateChecker.msc1FromUpdateInfo(info,"v9.10")==null,
+                "update-info stale tag rejected");
+        check(UpdateChecker.msc1FromUpdateInfo("v9.9\nplain text","v9.9")==null,
+                "update-info without MSC1 rejected");
+        check(UpdateChecker.msc1FromUpdateInfo(null,"v9.9")==null,
+                "update-info null rejected");
+
         System.out.println("ALL "+passed+" TESTS PASSED");
     }
 }

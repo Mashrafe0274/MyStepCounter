@@ -73,9 +73,11 @@ Release body-তে পড়া যায় এমন changelog/history দে
 
 Base64 বানানো: `printf '1. ...\n2. ...\n' | base64 -w0` (UTF-8 numbered lines)।
 
+প্রতিটি Release-এর সঙ্গে repo-র `update-info.txt`-ও হালনাগাদ করতে হবে (প্রথম line-এ tag, তারপর একই encoded MSC1 block — পড়া যায় এমন লেখা নয়): GitHub API rate limit হলে অ্যাপ বিকল্প পথে ওখান থেকেই changelog নেয়, tag না মিললে নেয় না।
+
 ## Tech
 
-Pure Java, কোনো third-party library নেই। minSdk 26 (Android 8.0+), targetSdk 34. Package: `com.mashrafe.stepcounter`, Version 2.11 (Build 22).
+Pure Java, কোনো third-party library নেই। minSdk 26 (Android 8.0+), targetSdk 34. Package: `com.mashrafe.stepcounter`, Version 2.12 (Build 23).
 
 ## Developer
 
