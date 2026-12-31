@@ -139,6 +139,19 @@ public class MainActivity extends Activity {
     }
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
+        // Android 13+ predictive/gesture Back: with
+        // enableOnBackInvokedCallback=true in the manifest the system
+        // delivers Back to this callback INSTEAD of onBackPressed().
+        // Register exactly once here and delegate, so gesture/button
+        // Back and the in-app back buttons all run the same single
+        // history pop in onBackPressed() (no double-pop: nothing else
+        // intercepts KEYCODE_BACK). Below API 33 the system calls
+        // onBackPressed() directly as before.
+        if(Build.VERSION.SDK_INT>=33){
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                this::onBackPressed);
+        }
         refreshUiCache();
         // Walking/step counting is AUTOMATIC (user rule 2026-12-30): no
         // button to click. If the Physical Activity permission is already
@@ -454,6 +467,18 @@ public class MainActivity extends Activity {
     }
 
     int curScroll(){ return currentSv!=null?currentSv.getScrollY():0; }
+    // Push the page being left onto the Back history. Consecutive
+    // duplicates collapse (scroll refreshed) and history is capped so
+    // endless tab switching cannot grow it without bound.
+    void pushHistory(){
+        String[] top=stack.isEmpty()?null:stack.get(stack.size()-1);
+        if(top!=null&&top[0].equals(screen)&&top[1].equals(param)){
+            top[2]=String.valueOf(curScroll());
+            return;
+        }
+        stack.add(new String[]{screen,param,String.valueOf(curScroll())});
+        while(stack.size()>60) stack.remove(0);
+    }
     void go(String s){ go(s,""); }
     void go(String s,String p){
         if(screen.equals("editdetails")&&editDirty()&&!s.equals("editdetails")){
@@ -464,7 +489,7 @@ public class MainActivity extends Activity {
         if(screen.equals(s)&&param.equals(p)) { render(); return; }
         // Remember where we are leaving from, so Back lands right back here.
         drawerOpen=false; drawerOverlay=null;
-        stack.add(new String[]{screen,param,String.valueOf(curScroll())});
+        pushHistory();
         screen=s; param=p; pendingAnim=true; pendingScroll=0; render();
     }
     void goRoot(String s){
@@ -477,7 +502,14 @@ public class MainActivity extends Activity {
         drawerOpen=false; drawerOverlay=null;
         // Switching root tabs: keep each tab's scroll position.
         tabScroll.put(screen+"|"+param,curScroll());
-        stack.clear(); screen=s; param=""; pendingAnim=true;
+        if(screen.equals(s)&&param.isEmpty()){ render(); return; }
+        // Back must return to the EXACT previous page, root tabs and
+        // Home included: push where we are leaving from instead of
+        // clearing history. One exception: the one-time Setup page is
+        // finished for good once left, so it is never pushed (Back
+        // from Home after Setup must exit, not reopen Setup).
+        if(!screen.equals("setup")) pushHistory();
+        screen=s; param=""; pendingAnim=true;
         Integer y=tabScroll.get(s+"|");
         pendingScroll=y!=null?y:0;
         render();
@@ -488,12 +520,28 @@ public class MainActivity extends Activity {
             confirmLeaveEditDetails(this::leaveEditDetails); return;
         }
         if(!stack.isEmpty()){
+            // Pop the exact previous page; never push the page being
+            // left, so repeated Back walks history backwards only.
             String[] prev=stack.remove(stack.size()-1);
+            drawerOpen=false; drawerOverlay=null;
             screen=prev[0]; param=prev[1];
             pendingScroll=prev.length>2?parseScroll(prev[2]):0;
+            pendingAnim=true;
             render();
-        }else if(!screen.equals("home")) goRoot("home");
-        else super.onBackPressed();
+        }else if(!screen.equals("home")){
+            // No history left but not on Home (e.g. first page shown
+            // was not Home): go Home directly WITHOUT pushing, so the
+            // next Back exits instead of ping-ponging back here.
+            if(screen.equals("setup"))
+                sp().edit().putBoolean("setup_done",true).apply();
+            stopMetronome(); breathingGen++;
+            drawerOpen=false; drawerOverlay=null;
+            tabScroll.put(screen+"|"+param,curScroll());
+            screen="home"; param=""; pendingAnim=true;
+            Integer y=tabScroll.get("home|");
+            pendingScroll=y!=null?y:0;
+            render();
+        }else super.onBackPressed(); // history empty on Home: exit
     }
     int parseScroll(String v){ try{ return Integer.parseInt(v); }catch(Exception e){ return 0; } }
 
@@ -1077,7 +1125,7 @@ public class MainActivity extends Activity {
         }else{
             bar.addView(iconBtn("☰",0,this::showDrawer));
             gapH(bar,6);
-            if(!stack.isEmpty()){
+            if(!stack.isEmpty()||(!screen.equals("home")&&!screen.equals("setup"))){
                 bar.addView(iconBtn("←",0,this::onBackPressed));
                 gapH(bar,6);
             }
