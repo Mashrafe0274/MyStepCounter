@@ -26,7 +26,7 @@ A fully offline Android step counter. Counting and all your data stay on your ph
 - Profile (ছবি, নাম, Height, Weight, Daily Goal), Search, Notifications
 - Backup Export/Import (JSON ফাইল)
 - App Update: GitHub Releases থেকে চেক (repo ঠিকানা বসালে চালু হবে), Auto-check, Stay অপশন
-- Privacy Policy ও Developer Info স্ক্রিন
+- Privacy Policy ও Developer Info স্ক্রিন; Developer Info-তে Developer-এর বাকি ৫টা App-এর (My Strength Builder, My Expense, My Social Tracker, My Gaming App, My GK Master) dark-green promotion card — Logo, নাম, ছোট line আর Open Now / Play Now button, চাপলেই GitHub latest-release download খোলে / Developer Info also promotes the developer's other five apps with logo, name, short line and an Open Now / Play Now button opening the GitHub latest-release download
 
 ## সত্যি কথা / Honest limitations
 
@@ -75,7 +75,7 @@ Base64 বানানো: `printf '1. ...\n2. ...\n' | base64 -w0` (UTF-8 numbe
 
 ## Tech
 
-Pure Java, কোনো third-party library নেই। minSdk 26 (Android 8.0+), targetSdk 34. Package: `com.mashrafe.stepcounter`, Version 2.6 (Build 17).
+Pure Java, কোনো third-party library নেই। minSdk 26 (Android 8.0+), targetSdk 34. Package: `com.mashrafe.stepcounter`, Version 2.7 (Build 18).
 
 ## Developer
 

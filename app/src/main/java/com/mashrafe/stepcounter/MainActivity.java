@@ -2552,8 +2552,8 @@ public class MainActivity extends Activity {
              "profile প্রোফাইল নাম name height উচ্চতা ফুট feet inch ইঞ্চি cm weight ওজন goal লক্ষ্য","profile",""},
             {"screen","⚙️","Settings",t("সব অপশন","All options"),
              "settings সেটিংস অপশন options","settings",""},
-            {"screen","👨‍💻","Developer Info",t("অ্যাপটি কে বানিয়েছে","Who made this app"),
-             "developer ডেভেলপার mashrafe মাশরাফে বানিয়েছে about","developer",""},
+            {"screen","👨‍💻","Developer Info",t("অ্যাপটি কে বানিয়েছে + আমার অন্য App","Who made this app + my other apps"),
+             "developer ডেভেলপার mashrafe মাশরাফে বানিয়েছে about অন্য app apps promotion open now play now strength expense social gaming gk master","developer",""},
             {"screen","🔒","Privacy Policy",t("আপনার তথ্য কোথায় থাকে","Where your data stays"),
              "privacy প্রাইভেসি তথ্য data permission অনুমতি","privacy",""},
             {"screen","ℹ️","About",t("অ্যাপ সম্পর্কে","About the app"),
@@ -3165,13 +3165,16 @@ public class MainActivity extends Activity {
             "Bangla/English, dark/mid/light themes, text size and colours. Search finds everything in the app."},
            {"অ্যাপ খুললেই Logo, নাম আর স্বাগতম লেখাসহ সুন্দর Welcome পর্দা আসবে, নিচের line ৪–৫ সেকেন্ডে ভরে অ্যাপে ঢুকবে — চাইলে চাপ দিয়েই এড়িয়ে যাওয়া যাবে। Step গোনা এর জন্য থামে না, পেছনে চলতেই থাকে।",
             "Every open starts with a Welcome screen — logo, app name and a progress line that fills in 4–5 seconds, then glides into the app. Tap anywhere to skip; step counting never waits for it."}},
+          {{"📱 আমার অন্য App","📱 My other apps"},
+           {"Developer Info পেজে Developer-এর বাকি ৫টা App-এর Logo, নাম আর ছোট পরিচিতি আছে। Open Now / Play Now চাপলেই GitHub থেকে সেই App-এর latest version download হবে।",
+            "The Developer Info page shows the developer's other five apps with logos, names and a short line. Tap Open Now / Play Now to download that app's latest version from GitHub."}},
         };
         // Which column each group belongs to, same order as groups[]:
         // Basic = everyday core (counting, goal, privacy, personalise);
         // Advanced = deeper tools (graphs/records, sessions, health
         // logging, reminders/widget, backup/update). Nothing is removed
         // or locked — both columns are fully free.
-        boolean[] basic={true,true,false,false,false,false,false,true,true};
+        boolean[] basic={true,true,false,false,false,false,false,true,true,true};
 
         LinearLayout intro=card(root);
         intro.addView(tv(t("🌟 সব Feature-ই ফ্রি","🌟 Every feature is free"),16,true,TEXT));
@@ -3269,6 +3272,101 @@ public class MainActivity extends Activity {
             line.addView(tv(r[1],13.5f,true,TEXT));
             info.addView(line);
         }
+        // Developer's other apps (v2.7): this app itself is excluded;
+        // the other five stay in the owner's serial order. Each card
+        // keeps the screenshot-style dark-green look in every theme,
+        // and its button opens the GitHub latest-release download.
+        LinearLayout promoHead=card(root);
+        promoHead.addView(tv(t("📱 আমার অন্য App","📱 My Other Apps"),17,true,TEXT));
+        gap(promoHead,5);
+        promoHead.addView(tv(t("Developer-এর বাকি ৫টা App — পছন্দেরটায় Open Now / Play Now চাপলেই GitHub থেকে latest version download হবে।",
+                "The developer's other five apps — tap Open Now / Play Now to download the latest version from GitHub."),12.5f,false,MUTED));
+        Object[][] otherApps={
+            {R.drawable.promo_strength_builder,"My Strength Builder",
+             "You are stronger than the urge.","Open Now",
+             "https://github.com/Mashrafe0274/my-strength-builder-updates/releases/latest/download/My-Strength-Builder.apk"},
+            {R.drawable.promo_expense,"My Expense",
+             "Track easily, spend wisely.","Open Now",
+             "https://github.com/Mashrafe0274/MyExpense/releases/latest/download/MyExpense.apk"},
+            {R.drawable.promo_social_tracker,"My Social Tracker",
+             "All your social followers in one place.","Open Now",
+             "https://github.com/Mashrafe0274/MySocialTracker/releases/latest/download/MySocialTracker.apk"},
+            {R.drawable.promo_gaming_app,"My Gaming App",
+             "Play, win, level up.","Play Now",
+             "https://github.com/Mashrafe0274/MyGamingApp/releases/latest/download/MyGamingApp.apk"},
+            {R.drawable.promo_gk_master,"My GK Master",
+             "Grow knowledge, be a Master.","Open Now",
+             "https://github.com/Mashrafe0274/MyGKMaster/releases/latest/download/MyGKMaster.apk"},
+        };
+        for(int i=0;i<otherApps.length;i++){
+            final String appName=(String)otherApps[i][1];
+            final String actionLabel=(String)otherApps[i][3];
+            final String downloadUrl=(String)otherApps[i][4];
+            boolean play=actionLabel.equals("Play Now");
+            LinearLayout promo=col();
+            promo.setGravity(Gravity.CENTER_HORIZONTAL);
+            GradientDrawable promoBg=new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.parseColor("#06351F"),Color.parseColor("#02140B")});
+            promoBg.setCornerRadius(dp(22));
+            promoBg.setStroke(dp(1.2f),Color.parseColor("#14532D"));
+            promo.setBackground(promoBg);
+            pad(promo,16,16,16,16);
+            LinearLayout.LayoutParams pp=lpW(); pp.bottomMargin=dp(11);
+            root.addView(promo,pp);
+
+            TextView serial=tv(String.format(Locale.US,"%02d",i+1),11,true,
+                    Color.parseColor("#052E16"));
+            serial.setGravity(Gravity.CENTER);
+            serial.setBackground(roundBg(Color.parseColor("#D4AF37"),
+                    Color.parseColor("#D4AF37"),999));
+            pad(serial,9,3,9,3);
+            promo.addView(serial);
+            gap(promo,10);
+
+            ImageView logo=new ImageView(this);
+            logo.setImageResource((Integer)otherApps[i][0]);
+            logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            logo.setLayoutParams(lp(dp(76),dp(76)));
+            logo.setClipToOutline(true);
+            logo.setOutlineProvider(new ViewOutlineProvider(){
+                @Override public void getOutline(View view,Outline outline){
+                    outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),dp(18));
+                }
+            });
+            logo.setContentDescription(appName+" logo");
+            promo.addView(logo);
+            gap(promo,10);
+
+            TextView promoName=tv(appName,17,true,Color.WHITE);
+            promoName.setGravity(Gravity.CENTER);
+            promo.addView(promoName);
+            gap(promo,3);
+            TextView promoLine=tv((String)otherApps[i][2],12.5f,false,
+                    Color.parseColor("#5ED6B2"));
+            promoLine.setGravity(Gravity.CENTER);
+            promo.addView(promoLine);
+            gap(promo,12);
+
+            Button action=new Button(this);
+            action.setText(actionLabel);
+            action.setTextSize(ts(14));
+            action.setTypeface(fontBold);
+            action.setAllCaps(false);
+            action.setTextColor(play?Color.parseColor("#052E16"):Color.WHITE);
+            int actionColor=Color.parseColor(play?"#D4AF37":"#16A34A");
+            action.setBackground(roundBg(actionColor,actionColor,999));
+            action.setMinHeight(dp(44));
+            pad(action,18,8,18,8);
+            action.setLayoutParams(lp(dp(168),ViewGroup.LayoutParams.WRAP_CONTENT));
+            action.setContentDescription(actionLabel+" — "+appName);
+            action.setOnClickListener(v->openOtherApp(downloadUrl));
+            promo.addView(action);
+            promo.setClickable(true);
+            promo.setContentDescription(appName+" — "+actionLabel);
+            promo.setOnClickListener(v->openOtherApp(downloadUrl));
+        }
+
         Button aboutBtn=btn(t("ℹ️ অ্যাপ সম্পর্কে জানুন","ℹ️ About this app"),false);
         aboutBtn.setOnClickListener(v->go("about"));
         root.addView(aboutBtn,lpW());
@@ -3280,6 +3378,19 @@ public class MainActivity extends Activity {
         TextView heart=tv(t("❤️ যত্ন করে বানানো","❤️ Made with care"),12,false,MUTED);
         heart.setGravity(Gravity.CENTER);
         root.addView(heart);
+    }
+
+    /** Open another app's GitHub latest-release download in the browser. */
+    void openOtherApp(String url){
+        try{
+            Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(url));
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            startActivity(intent);
+        }catch(Exception e){
+            Toast.makeText(this,t("Browser খোলা যায়নি — আবার চেষ্টা করুন।",
+                    "Could not open the browser — please try again."),
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     // ---------- picker dialog (screenshot style) ----------
