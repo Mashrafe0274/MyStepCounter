@@ -492,7 +492,8 @@ public class MainActivity extends Activity {
             screen=prev[0]; param=prev[1];
             pendingScroll=prev.length>2?parseScroll(prev[2]):0;
             render();
-        }else super.onBackPressed();
+        }else if(!screen.equals("home")) goRoot("home");
+        else super.onBackPressed();
     }
     int parseScroll(String v){ try{ return Integer.parseInt(v); }catch(Exception e){ return 0; } }
 
