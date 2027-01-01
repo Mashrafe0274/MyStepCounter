@@ -3270,8 +3270,8 @@ public class MainActivity extends Activity {
            {"অ্যাপ খুললেই Logo, নাম আর স্বাগতম লেখাসহ সুন্দর Welcome পর্দা আসবে, নিচের line ৪–৫ সেকেন্ডে ভরে অ্যাপে ঢুকবে — চাইলে চাপ দিয়েই এড়িয়ে যাওয়া যাবে। Step গোনা এর জন্য থামে না, পেছনে চলতেই থাকে।",
             "Every open starts with a Welcome screen — logo, app name and a progress line that fills in 4–5 seconds, then glides into the app. Tap anywhere to skip; step counting never waits for it."}},
           {{"📱 আমার অন্য App","📱 My other apps"},
-           {"Developer Info পেজে Developer-এর বাকি ৯টা App-এর আসল Logo, নাম আর ছোট পরিচিতি আছে। Open Now / Play Now চাপলেই GitHub থেকে সেই App-এর latest version download হবে।",
-            "The Developer Info page shows the developer's other nine apps with their real logos, names and a short line. Tap Open Now / Play Now to download that app's latest version from GitHub."}},
+           {"Developer Info পেজে Developer-এর বাকি ৮টা App-এর আসল Logo, নাম আর ছোট পরিচিতি আছে। Open Now / Play Now চাপলেই GitHub থেকে সেই App-এর latest version download হবে।",
+            "The Developer Info page shows the developer's other eight apps with their real logos, names and a short line. Tap Open Now / Play Now to download that app's latest version from GitHub."}},
         };
         // Which column each group belongs to, same order as groups[]:
         // Basic = everyday core (counting, goal, privacy, personalise);
@@ -3377,7 +3377,7 @@ public class MainActivity extends Activity {
             info.addView(line);
         }
         // Developer's other apps: this app itself is excluded; the
-        // other eight keep their true serial numbers (1,3,4,5,6,7,8,9,10)
+        // other eight keep their serial numbers (1,3,4,5,6,7,8,9)
         // in the owner's order. Each card shows the app's real logo
         // prominently with only a small serial badge on its corner.
         // keeps the screenshot-style dark-green look in every theme,
@@ -3385,8 +3385,8 @@ public class MainActivity extends Activity {
         LinearLayout promoHead=card(root);
         promoHead.addView(tv(t("📱 আমার অন্য App","📱 My Other Apps"),17,true,TEXT));
         gap(promoHead,5);
-        promoHead.addView(tv(t("Developer-এর বাকি ৯টা App — পছন্দেরটায় Open Now / Play Now চাপলেই GitHub থেকে latest version download হবে।",
-                "The developer's other nine apps — tap Open Now / Play Now to download the latest version from GitHub."),12.5f,false,MUTED));
+        promoHead.addView(tv(t("Developer-এর বাকি ৮টা App — পছন্দেরটায় Open Now / Play Now চাপলেই GitHub থেকে latest version download হবে।",
+                "The developer's other eight apps — tap Open Now / Play Now to download the latest version from GitHub."),12.5f,false,MUTED));
         Object[][] otherApps={
             {1,R.drawable.promo_strength_builder,"My Strength Builder",
              "You are stronger than the urge.","Open Now",
@@ -3409,10 +3409,7 @@ public class MainActivity extends Activity {
             {8,R.drawable.promo_calculator_pro,"My Calculator Pro",
              "Fast, exact, professional.","Open Now",
              "https://github.com/Mashrafe0274/MyCalculatorPro/releases/latest/download/MyCalculatorPro.apk"},
-            {9,R.drawable.promo_theme,"My Theme",
-             "Dark wallpapers, themes and fonts.","Open Now",
-             "https://github.com/Mashrafe0274/MyTheme/releases/latest/download/MyTheme.apk"},
-            {10,R.drawable.promo_ramadan,"My Ramadan",
+            {9,R.drawable.promo_ramadan,"My Ramadan",
              "Ramadan, prayer times and Quran.","Open Now",
              "https://github.com/Mashrafe0274/MyRamadan/releases/latest/download/MyRamadan.apk"},
         };

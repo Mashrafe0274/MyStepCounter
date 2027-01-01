@@ -26,7 +26,7 @@ A fully offline Android step counter. Counting and all your data stay on your ph
 - Profile (ছবি, নাম, Height, Weight, Daily Goal), Search, Notifications
 - Backup Export/Import (JSON ফাইল) + Auto Backup: File Manager বা Google Drive থেকে একবার Folder বেছে দিলে (Drive প্রথমবার picker-এর ☰ মেনু থেকে বাছতে হয় — Android অ্যাপকে সরাসরি Drive খুলতে দেয় না; একবার বাছলে পরেরবার সরাসরি ওই Drive Folder-এই খোলে, ভুলে ফোনের Folder বাছলে সতর্কবার্তা আসে) প্রতিদিন রাত ৯:০০টায় (Asia/Dhaka) অ্যাপ বন্ধ থাকলেও নিজে নিজে Backup (notification নেই); Change Folder / Refresh / Restore (হ্যাঁ-না), শেষ Backup-এর সময় ও সফল/ব্যর্থ অবস্থা, permission হারালে warning, লেখার পর পড়ে যাচাই করে তবেই আগের Backup বদলায়
 - App Update: GitHub Releases থেকে চেক, Auto-check (প্রায় ১৫ মিনিট পরপর background + অ্যাপ খুললে/resume-এ সঙ্গে সঙ্গে), Stay অপশন; নতুন version থাকলে splash-এর পরপরই popup, বাটন "বাতিল/Cancel" — বাতিল করলে পরেরবার অ্যাপ খুললে আবার popup আসবে; GitHub rate limit হলে আলাদা বার্তা ও বিকল্প পথে চেক; changelog-এর সব item serial নম্বরসহ scroll করে দেখা যায় (কোনো সীমা নেই), শুধু encoded MSC1 block থেকে; অ্যাপের ভেতর থেকেই download + signature/hash যাচাই করে install
-- Privacy Policy ও Developer Info স্ক্রিন; Developer Info-তে Developer-এর বাকি ৯টা App-এর (My Strength Builder, My Expense, My Social Tracker, My Gaming App, My GK Master, My Weather App, My Calculator Pro, My Theme, My Ramadan) dark-green promotion card — আসল Logo বড় করে, কোণায় ছোট serial badge, নাম, ছোট line আর Open Now / Play Now button, চাপলেই GitHub latest-release download খোলে / Developer Info also promotes the developer's other nine apps with their real logo prominent, a small serial badge on its corner, name, short line and an Open Now / Play Now button opening the GitHub latest-release download
+- Privacy Policy ও Developer Info স্ক্রিন; Developer Info-তে Developer-এর বাকি ৮টা App-এর (My Strength Builder, My Expense, My Social Tracker, My Gaming App, My GK Master, My Weather App, My Calculator Pro, My Ramadan) dark-green promotion card — আসল Logo বড় করে, কোণায় ছোট serial badge, নাম, ছোট line আর Open Now / Play Now button, চাপলেই GitHub latest-release download খোলে / Developer Info also promotes the developer's other eight apps with their real logo prominent, a small serial badge on its corner, name, short line and an Open Now / Play Now button opening the GitHub latest-release download
 
 ## সত্যি কথা / Honest limitations
 
@@ -77,7 +77,7 @@ Base64 বানানো: `printf '1. ...\n2. ...\n' | base64 -w0` (UTF-8 numbe
 
 ## Tech
 
-Pure Java, কোনো third-party library নেই। minSdk 26 (Android 8.0+), targetSdk 34. Package: `com.mashrafe.stepcounter`, Version 2.15 (Build 26).
+Pure Java, কোনো third-party library নেই। minSdk 26 (Android 8.0+), targetSdk 34. Package: `com.mashrafe.stepcounter`, Version 2.16 (Build 27).
 
 ## Developer
 
