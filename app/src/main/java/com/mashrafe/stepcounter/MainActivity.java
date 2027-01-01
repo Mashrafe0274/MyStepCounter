@@ -2318,27 +2318,42 @@ public class MainActivity extends Activity {
         LinearLayout mid=col();
         long lastAuto=sp().getLong("last_auto_backup_at",0);
         mid.addView(tv(t("Auto Backup","Auto Backup"),14,true,TEXT));
+        boolean permLost=!folder.isEmpty()&&!BackupUtil.hasFolderPermission(this);
         mid.addView(tv(folder.isEmpty()
-                ?t("Folder বসানো হয়নি — Settings থেকে একবার বেছে দিন, তারপর আর জিজ্ঞেস করবে না।",
-                    "No folder set — pick once in Settings; it won't ask again.")
-                :lastAuto>0?t("শেষ Auto Backup: ","Last auto backup: ")
+                ?t("Folder বসানো হয়নি — File Manager বা Google Drive থেকে একবার Folder বেছে দিন, তারপর আর জিজ্ঞেস করবে না। প্রতিদিন রাত ৯:০০টায় (Asia/Dhaka) নিজে নিজে Backup হবে, অ্যাপ বন্ধ থাকলেও।",
+                    "No folder set — pick once from File Manager or Google Drive; it won't ask again. Backs up daily at 9:00 pm (Asia/Dhaka), even with the app closed.")
+                :permLost?t("⚠️ Folder-এর permission হারিয়ে গেছে — Change Folder দিয়ে আবার বেছে দিন। শেষ Backup: ",
+                        "⚠️ Folder permission lost — pick it again with Change Folder. Last backup: ")
+                    +(lastAuto>0?new SimpleDateFormat("d MMM yyyy, h:mm a",Locale.ENGLISH).format(new Date(lastAuto)):t("হয়নি","none"))
+                :lastAuto>0?t("শেষ Backup: ","Last backup: ")
                     +new SimpleDateFormat("d MMM yyyy, h:mm a",Locale.ENGLISH).format(new Date(lastAuto))
+                    +" • "+(BackupUtil.folderKind(this).equals("drive")?"Google Drive":"File Manager")
+                    +t(" • প্রতিদিন রাত ৯:০০টা"," • Daily 9:00 pm")
                     +(BackupUtil.autoBackupNeedsAttention(this)
-                        ?t(" • ⚠️ সমস্যা হয়েছে"," • ⚠️ needs attention"):"")
-                :t("Folder বসানো আছে, এখনো Auto Backup হয়নি।","Folder set; no auto backup yet."),
-                11.5f,false,MUTED));
+                        ?t(" • ⚠️ শেষ চেষ্টা ব্যর্থ হয়েছে"," • ⚠️ last attempt failed")
+                        :t(" • ✅ সফল"," • ✅ OK"))
+                :t("Folder বসানো আছে (","Folder set (")
+                    +(BackupUtil.folderKind(this).equals("drive")?"Google Drive":"File Manager")
+                    +t("), এখনো Backup হয়নি। প্রতিদিন রাত ৯:০০টায় হবে।","); no backup yet. Daily at 9:00 pm."),
+                11.5f,false,permLost?Color.parseColor("#DC2626"):MUTED));
         line.addView(mid,new LinearLayout.LayoutParams(0,-2,1f));
-        Button reload=btn("🔄",false);
+        Button reload=btn(t("🔄 Refresh","🔄 Refresh"),false);
         reload.setContentDescription(t("এখনই আবার Backup নিন","Back up again now"));
         reload.setOnClickListener(v->reloadAutoBackup());
         line.addView(reload);
         parent.addView(line,lpW());
         if(!folder.isEmpty()){
             gap(parent,6);
-            TextView change=tv(t("🗂️ Folder বদলান (Change Folder)","🗂️ Change Folder"),12,true,ACCENT2);
-            change.setPadding(dp(2),dp(6),dp(2),dp(6));
+            LinearLayout acts=row();
+            TextView change=tv(t("🗂️ Change Folder","🗂️ Change Folder"),12,true,ACCENT2);
+            change.setPadding(dp(2),dp(6),dp(14),dp(6));
             change.setOnClickListener(v->pickAutoBackupFolder());
-            parent.addView(change);
+            acts.addView(change);
+            TextView restore=tv(t("⬇️ Restore","⬇️ Restore"),12,true,ACCENT2);
+            restore.setPadding(dp(2),dp(6),dp(2),dp(6));
+            restore.setOnClickListener(v->restoreFromAutoFolder());
+            acts.addView(restore);
+            parent.addView(acts);
         }
     }
     void reloadAutoBackup(){
@@ -2346,8 +2361,8 @@ public class MainActivity extends Activity {
         if(folder.isEmpty()){
             new AlertDialog.Builder(this,dialogStyle())
                 .setTitle(t("Auto Backup Folder","Auto Backup Folder"))
-                .setMessage(t("একবার Folder বেছে দিন (যেমন Documents/Downloads)। এরপর প্রতিবার একই Folder-এ Backup হবে, আর জিজ্ঞেস করবে না।",
-                    "Pick a folder once (e.g. Documents/Downloads). Backups then always go to that same folder."))
+                .setMessage(t("একবার Folder বেছে দিন — File Manager বা Google Drive থেকে। এরপর প্রতিদিন রাত ৯:০০টায় একই Folder-এ নিজে নিজে Backup হবে, আর জিজ্ঞেস করবে না।",
+                    "Pick a folder once — from File Manager or Google Drive. It then backs up daily at 9:00 pm to that same folder, without asking again."))
                 .setPositiveButton(t("Folder বেছে নিন","Pick folder"),(d,w)->pickAutoBackupFolder())
                 .setNegativeButton(t("বাতিল","Cancel"),null).show();
             return;
@@ -3255,8 +3270,8 @@ public class MainActivity extends Activity {
            {"অ্যাপ খুললেই Logo, নাম আর স্বাগতম লেখাসহ সুন্দর Welcome পর্দা আসবে, নিচের line ৪–৫ সেকেন্ডে ভরে অ্যাপে ঢুকবে — চাইলে চাপ দিয়েই এড়িয়ে যাওয়া যাবে। Step গোনা এর জন্য থামে না, পেছনে চলতেই থাকে।",
             "Every open starts with a Welcome screen — logo, app name and a progress line that fills in 4–5 seconds, then glides into the app. Tap anywhere to skip; step counting never waits for it."}},
           {{"📱 আমার অন্য App","📱 My other apps"},
-           {"Developer Info পেজে Developer-এর বাকি ৮টা App-এর আসল Logo, নাম আর ছোট পরিচিতি আছে। Open Now / Play Now চাপলেই GitHub থেকে সেই App-এর latest version download হবে।",
-            "The Developer Info page shows the developer's other eight apps with their real logos, names and a short line. Tap Open Now / Play Now to download that app's latest version from GitHub."}},
+           {"Developer Info পেজে Developer-এর বাকি ৯টা App-এর আসল Logo, নাম আর ছোট পরিচিতি আছে। Open Now / Play Now চাপলেই GitHub থেকে সেই App-এর latest version download হবে।",
+            "The Developer Info page shows the developer's other nine apps with their real logos, names and a short line. Tap Open Now / Play Now to download that app's latest version from GitHub."}},
         };
         // Which column each group belongs to, same order as groups[]:
         // Basic = everyday core (counting, goal, privacy, personalise);
@@ -3266,10 +3281,10 @@ public class MainActivity extends Activity {
         boolean[] basic={true,true,false,false,false,false,false,true,true,true};
 
         LinearLayout intro=card(root);
-        intro.addView(tv(t("🌟 সব Feature-ই ফ্রি","🌟 Every feature is free"),16,true,TEXT));
+        intro.addView(tv(t("🌟 সব Feature সবার জন্য খোলা","🌟 Every feature is open to everyone"),16,true,TEXT));
         gap(intro,5);
-        intro.addView(tv(t("এই অ্যাপে কোনো Premium বা টাকা দিয়ে কেনার কিছু নেই — কোনো Feature বন্ধ বা লক করা নেই। বামে প্রতিদিনের সাধারণ (Basic) Feature, ডানে বাড়তি বিশেষ (Advanced) Feature — দুই দিকের সবই সবার জন্য খোলা।",
-                "There is no Premium or anything to buy in this app — nothing is locked. Everyday Basic features are on the left, extra Advanced features on the right, and both sides are open to everyone."),12.5f,false,MUTED));
+        intro.addView(tv(t("কোনো Feature বন্ধ বা লক করা নেই। বামে প্রতিদিনের সাধারণ (Basic) Feature, ডানে বাড়তি বিশেষ (Advanced) Feature — দুই দিকের সবই সবার জন্য খোলা।",
+                "Nothing is locked. Everyday Basic features are on the left, extra Advanced features on the right, and both sides are open to everyone."),12.5f,false,MUTED));
 
         LinearLayout cols=row();
         cols.setGravity(Gravity.TOP);
@@ -3362,7 +3377,7 @@ public class MainActivity extends Activity {
             info.addView(line);
         }
         // Developer's other apps: this app itself is excluded; the
-        // other eight keep their true serial numbers (1,3,4,5,6,7,8,9)
+        // other eight keep their true serial numbers (1,3,4,5,6,7,8,9,10)
         // in the owner's order. Each card shows the app's real logo
         // prominently with only a small serial badge on its corner.
         // keeps the screenshot-style dark-green look in every theme,
@@ -3370,8 +3385,8 @@ public class MainActivity extends Activity {
         LinearLayout promoHead=card(root);
         promoHead.addView(tv(t("📱 আমার অন্য App","📱 My Other Apps"),17,true,TEXT));
         gap(promoHead,5);
-        promoHead.addView(tv(t("Developer-এর বাকি ৮টা App — পছন্দেরটায় Open Now / Play Now চাপলেই GitHub থেকে latest version download হবে।",
-                "The developer's other eight apps — tap Open Now / Play Now to download the latest version from GitHub."),12.5f,false,MUTED));
+        promoHead.addView(tv(t("Developer-এর বাকি ৯টা App — পছন্দেরটায় Open Now / Play Now চাপলেই GitHub থেকে latest version download হবে।",
+                "The developer's other nine apps — tap Open Now / Play Now to download the latest version from GitHub."),12.5f,false,MUTED));
         Object[][] otherApps={
             {1,R.drawable.promo_strength_builder,"My Strength Builder",
              "You are stronger than the urge.","Open Now",
@@ -3397,6 +3412,9 @@ public class MainActivity extends Activity {
             {9,R.drawable.promo_theme,"My Theme",
              "Dark wallpapers, themes and fonts.","Open Now",
              "https://github.com/Mashrafe0274/MyTheme/releases/latest/download/MyTheme.apk"},
+            {10,R.drawable.promo_ramadan,"My Ramadan",
+             "Ramadan, prayer times and Quran.","Open Now",
+             "https://github.com/Mashrafe0274/MyRamadan/releases/latest/download/MyRamadan.apk"},
         };
         for(int i=0;i<otherApps.length;i++){
             final int serialNo=(Integer)otherApps[i][0];
@@ -3712,23 +3730,13 @@ public class MainActivity extends Activity {
             gap(da,6);
         }
         addAutoBackupReloadRow(da);
-        settingRow(da,"🗂️",t("Auto Backup Folder","Auto Backup Folder"),
-            t("একবার Folder বেছে দিন (যেমন Documents/Downloads) — অ্যাপ নিজে Backup ফাইল রাখবে। অ্যাপ মুছলেও ফাইল থেকে যাবে।",
-              "Pick a folder once (e.g. Documents/Downloads) — the app saves backups there. Survives uninstall."),
-            sp().getString("auto_backup_folder","").isEmpty()?t("বসানো হয়নি","Not set"):t("বসানো আছে ✓","Set ✓"),
+        settingRow(da,"🗂️",t("Auto Backup Folder (Change Folder)","Auto Backup Folder (Change Folder)"),
+            t("File Manager বা Google Drive থেকে একবার Folder বেছে দিন — প্রতিদিন রাত ৯:০০টায় (Asia/Dhaka) অ্যাপ বন্ধ থাকলেও নিজে নিজে Backup হবে। কোনো notification আসবে না। অ্যাপ মুছলেও ফাইল থেকে যাবে।",
+              "Pick once from File Manager or Google Drive — backs up daily at 9:00 pm (Asia/Dhaka), even with the app closed. No notification. Survives uninstall."),
+            sp().getString("auto_backup_folder","").isEmpty()?t("বসানো হয়নি","Not set")
+                :!BackupUtil.hasFolderPermission(this)?t("⚠️ Permission নেই","⚠️ No permission")
+                :t("বসানো আছে ✓","Set ✓"),
             this::pickAutoBackupFolder);
-        settingRow(da,"🕐",t("Auto Backup কতদিন পর পর","Auto Backup Frequency"),
-            t("প্রতিদিন বা প্রতি সপ্তাহে","Daily or weekly"),
-            sp().getString("auto_backup_freq","weekly").equals("daily")?t("প্রতিদিন","Daily"):t("প্রতি সপ্তাহে","Weekly"),
-            ()->showPicker(t("Auto Backup কতদিন পর পর","Auto Backup Frequency"),
-                new String[]{t("প্রতিদিন","Daily"),t("প্রতি সপ্তাহে","Weekly")},
-                sp().getString("auto_backup_freq","weekly").equals("daily")?0:1,
-                idx->{ sp().edit().putString("auto_backup_freq",idx==0?"daily":"weekly").apply();
-                    BackupUtil.schedule(this); render(); }));
-        toggleRow(da,"⏰",t("Backup Reminder","Backup Reminder"),
-            t("৩০ দিন Backup না নিলে মনে করিয়ে দেবে।","Reminds if no backup for 30 days."),
-            sp().getBoolean("backup_reminder",true),()->{
-                sp().edit().putBoolean("backup_reminder",!sp().getBoolean("backup_reminder",true)).apply(); render(); });
 
         // App Update card (like My Strength Builder)
         LinearLayout u=card(root);
@@ -3846,13 +3854,72 @@ public class MainActivity extends Activity {
         try{ startActivityForResult(i,REQ_IMPORT); }
         catch(Exception e){ Toast.makeText(this,t("ফাইল খোলা যাচ্ছে না।","Cannot open file."),Toast.LENGTH_SHORT).show(); }
     }
+    String pendingFolderKind="file";
+    /** Two folder choices: phone File Manager or Google Drive. Both go
+     *  through the system folder picker (SAF) and the grant is taken
+     *  persistable, so permission is asked only this once. */
     void pickAutoBackupFolder(){
+        new AlertDialog.Builder(this,dialogStyle())
+            .setTitle(t("Backup Folder কোথায় রাখবেন?","Where should backups go?"))
+            .setMessage(t("একবার বেছে দিন। এরপর প্রতিদিন রাত ৯:০০টায় ওই Folder-এ নিজে নিজে Backup হবে, আর জিজ্ঞেস করবে না।",
+                "Pick once. Backups then go to that folder daily at 9:00 pm, without asking again."))
+            .setPositiveButton(t("📁 File Manager","📁 File Manager"),
+                (d,w)->launchFolderPicker("file"))
+            .setNegativeButton(t("☁️ Google Drive","☁️ Google Drive"),
+                (d,w)->launchFolderPicker("drive"))
+            .setNeutralButton(t("বাতিল","Cancel"),null)
+            .show();
+    }
+    void launchFolderPicker(String kind){
+        pendingFolderKind=kind;
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                 |Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                |Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                |Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                |Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        try{
+            if(kind.equals("drive"))
+                i.putExtra("android.provider.extra.INITIAL_URI",
+                    android.provider.DocumentsContract.buildDocumentUri(
+                        "com.google.android.apps.docs.storage","root"));
+            else
+                i.putExtra("android.provider.extra.INITIAL_URI",
+                    android.provider.DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents","primary:Download"));
+        }catch(Exception ignored){}
         try{ startActivityForResult(i,46); }
         catch(Exception e){ Toast.makeText(this,t("Folder বেছে নেওয়া যাচ্ছে না।","Cannot pick folder."),Toast.LENGTH_SHORT).show(); }
+    }
+    /** Restore the newest auto-backup from the chosen folder (Yes/No
+     *  confirmation in confirmRestore). Falls back to picking a file. */
+    void restoreFromAutoFolder(){
+        Toast.makeText(this,t("সর্বশেষ Backup খোঁজা হচ্ছে…","Looking for the latest backup…"),Toast.LENGTH_SHORT).show();
+        new Thread(()->{
+            Uri uri=BackupUtil.latestAutoBackupUri(this);
+            String text=null;
+            if(uri!=null){
+                try(InputStream is=getContentResolver().openInputStream(uri);
+                    BufferedReader br=new BufferedReader(new InputStreamReader(is,"UTF-8"))){
+                    StringBuilder sb=new StringBuilder(); String line;
+                    while((line=br.readLine())!=null) sb.append(line);
+                    text=sb.toString();
+                }catch(Exception ignored){}
+            }
+            final String ft=text;
+            handler.post(()->{
+                if(ft==null||BackupUtil.validateBackupJson(ft)!=null){
+                    new AlertDialog.Builder(this,dialogStyle())
+                        .setTitle(t("Restore","Restore"))
+                        .setMessage(t("Folder-এ ঠিকঠাক Backup পাওয়া যায়নি। নিজে Backup ফাইল বেছে দেবেন?",
+                            "No valid backup found in the folder. Pick a backup file yourself?"))
+                        .setPositiveButton(t("হ্যাঁ, ফাইল বেছে নিন","Yes, pick a file"),(d,w)->importBackup())
+                        .setNegativeButton(t("না","No"),null).show();
+                }else{
+                    try{ confirmRestore(new JSONObject(ft)); }
+                    catch(Exception e){ Toast.makeText(this,t("Backup ফিরিয়ে আনা যায়নি।","Restore failed."),Toast.LENGTH_LONG).show(); }
+                }
+            });
+        }).start();
     }
     void checkAutoBackup(){
         BackupUtil.schedule(this);
@@ -3864,26 +3931,9 @@ public class MainActivity extends Activity {
         }
     }
     void checkBackupReminder(){
-        if(!sp().getBoolean("backup_reminder",true)) return;
-        long last=sp().getLong("last_backup_at",0);
-        if(last==0) last=sp().getLong("first_open_at",0);
-        if(last==0) return; // true first open: Setup first, reminder later
-        if(System.currentTimeMillis()-last>30L*86400000
-                &&System.currentTimeMillis()-sp().getLong("backup_reminded_at",0)>86400000L){
-            sp().edit().putLong("backup_reminded_at",System.currentTimeMillis()).apply();
-            Db.get(this).addNotif(t("💾 Backup নেওয়ার সময় হয়েছে","💾 Time for a backup"),
-                    t("৩০ দিনের বেশি Backup নেওয়া হয়নি। Settings থেকে Backup নিন।",
-                      "No backup for over 30 days. Back up from Settings."));
-            try{
-                NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
-                if(nm!=null) nm.notify(77,new Notification.Builder(this,StepService.CH_ALERT)
-                        .setSmallIcon(R.drawable.ic_stat_steps)
-                        .setContentTitle(t("💾 Backup নেওয়ার সময় হয়েছে","💾 Time for a backup"))
-                        .setContentText(t("৩০ দিনের বেশি Backup নেওয়া হয়নি।",
-                                "No backup for over 30 days."))
-                        .setAutoCancel(true).build());
-            }catch(Exception ignored){}
-        }
+        // Auto backup is silent by design: no notification, ever.
+        // Status (last backup / failure / permission warning) is shown
+        // in Profile and Settings -> Data instead.
     }
     void confirmRestore(JSONObject root){
         String error=BackupUtil.validateBackup(root);
@@ -3916,7 +3966,7 @@ public class MainActivity extends Activity {
             .setTitle(t("Backup ফিরিয়ে আনবেন?","Restore this backup?"))
             .setMessage(msg)
             .setPositiveButton(t("হ্যাঁ, ফিরিয়ে আনুন","Yes, restore"),(d,w)->applyRestore(root))
-            .setNegativeButton(t("না","Cancel"),null)
+            .setNegativeButton(t("না","No"),null)
             .show();
     }
     void applyRestore(JSONObject root){
@@ -4189,7 +4239,8 @@ public class MainActivity extends Activity {
                         Intent.FLAG_GRANT_READ_URI_PERMISSION
                         |Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             }catch(Exception ignored){}
-            sp().edit().putString("auto_backup_folder",uri.toString()).apply();
+            sp().edit().putString("auto_backup_folder",uri.toString())
+                    .putString("auto_backup_folder_kind",pendingFolderKind).apply();
             BackupUtil.clearAutoBackupFailure(this);
             new Thread(()->{
                 boolean ok=BackupUtil.writeAutoBackup(this);

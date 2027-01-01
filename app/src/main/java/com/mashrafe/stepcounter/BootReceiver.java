@@ -59,6 +59,8 @@ public class BootReceiver extends BroadcastReceiver {
             try{ StepWidget.updateAllNow(c); }catch(Exception ignored){}
             try{ StepService.scheduleSessionWake(c); }catch(Exception ignored){}
             try{ StepService.refreshNotification(c); }catch(Exception ignored){}
+            // Daily 9:00 pm Asia/Dhaka backup: re-arm after clock change.
+            try{ BackupUtil.schedule(c); }catch(Exception ignored){}
         }
     }
 }

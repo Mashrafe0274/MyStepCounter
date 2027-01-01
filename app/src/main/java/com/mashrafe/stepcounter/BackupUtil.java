@@ -9,10 +9,12 @@ import android.provider.DocumentsContract;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 
 /**
  * Backup JSON + auto-backup writing, usable from UI and background receiver.
@@ -98,6 +101,7 @@ public class BackupUtil {
                 || k.equals("backup_reminded_at")
                 || k.startsWith("auto_backup_fail") || k.startsWith("auto_backup_next")
                 || k.startsWith("auto_backup_needs") || k.startsWith("auto_backup_last")
+                || k.startsWith("auto_backup_")
                 || k.startsWith("countdown_") || k.startsWith("goal_notif_pending")
                 || k.startsWith("rem_fired_") || k.equals("wake_scheduled_for")
                 || k.equals("perm_missing_seen") || k.equals("goal_done_date")
@@ -116,7 +120,8 @@ public class BackupUtil {
      *  behind them does not transfer, so the value would only be a dead
      *  pointer (and a dead auto-backup folder causes retry loops). */
     private static boolean isDeviceUriKey(String k) {
-        return k.equals("auto_backup_folder") || k.equals("user_photo_uri");
+        return k.equals("auto_backup_folder") || k.equals("auto_backup_folder_kind")
+                || k.equals("user_photo_uri");
     }
 
     // Known preference types, for restoring pre-v3 backups whose raw JSON
@@ -665,6 +670,20 @@ public class BackupUtil {
             long stored = documentSize(ctx, tempUri);
             if (stored >= 0 && stored != bytes.length)
                 throw new java.io.IOException("backup file incomplete");
+            // Corruption guard: read the temp file back and validate it
+            // fully before the previous good backup is touched. A cloud
+            // provider that silently truncated/corrupted the write fails
+            // here and the old backup stays in place.
+            try (InputStream is = ctx.getContentResolver().openInputStream(tempUri)) {
+                if (is == null) throw new java.io.IOException("backup verify failed");
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192]; int n;
+                while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                byte[] back = bos.toByteArray();
+                if (back.length != bytes.length
+                        || validateBackupJson(new String(back, "UTF-8")) != null)
+                    throw new java.io.IOException("backup verify failed");
+            }
 
             // Swap: move today's old final aside, move temp into place,
             // then delete the old one. Any failure before the temp lands
@@ -759,13 +778,92 @@ public class BackupUtil {
         }
     }
 
-    private static long intervalMs(SharedPreferences sp) {
-        return "daily".equals(sp.getString("auto_backup_freq", "weekly"))
-                ? 86400000L : 7 * 86400000L;
+    // Fixed daily auto-backup time: 9:00 pm Asia/Dhaka, every day,
+    // whether the app is open or closed (wakeup alarm + boot re-arm).
+    public static final String BACKUP_ZONE = "Asia/Dhaka";
+    public static final int BACKUP_HOUR = 21;
+
+    /** Most recent 9:00 pm Asia/Dhaka boundary at or before now. */
+    public static long lastDailyBoundary(long now) {
+        Calendar c = Calendar.getInstance(TimeZone.getTimeZone(BACKUP_ZONE));
+        c.setTimeInMillis(now);
+        c.set(Calendar.HOUR_OF_DAY, BACKUP_HOUR);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        if (c.getTimeInMillis() > now) c.add(Calendar.DAY_OF_YEAR, -1);
+        return c.getTimeInMillis();
     }
 
-    /** True if an auto-backup attempt is due now (interval elapsed and not
-     *  in failure backoff). */
+    /** Next 9:00 pm Asia/Dhaka strictly after now. */
+    public static long nextDailyBoundary(long now) {
+        long last = lastDailyBoundary(now);
+        Calendar c = Calendar.getInstance(TimeZone.getTimeZone(BACKUP_ZONE));
+        c.setTimeInMillis(last);
+        c.add(Calendar.DAY_OF_YEAR, 1);
+        return c.getTimeInMillis();
+    }
+
+    /** True if the chosen folder still holds a persisted write grant.
+     *  False = permission lost (folder deleted / grant revoked): the UI
+     *  must warn and ask the user to pick the folder again. */
+    public static boolean hasFolderPermission(Context ctx) {
+        String folder = Prefs.sp(ctx).getString("auto_backup_folder", "");
+        if (folder == null || folder.isEmpty()) return false;
+        try {
+            Uri want = Uri.parse(folder);
+            for (android.content.UriPermission perm
+                    : ctx.getContentResolver().getPersistedUriPermissions()) {
+                if (perm.isWritePermission() && want.equals(perm.getUri()))
+                    return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    /** "drive" if the folder lives in Google Drive, else "file". */
+    public static String folderKind(Context ctx) {
+        String folder = Prefs.sp(ctx).getString("auto_backup_folder", "");
+        if (folder != null && (folder.contains("com.google.android.apps.docs")
+                || folder.contains("drive"))) return "drive";
+        String k = Prefs.sp(ctx).getString("auto_backup_folder_kind", "");
+        return "drive".equals(k) ? "drive" : "file";
+    }
+
+    /** URI of the newest finished auto-backup file in the folder, or
+     *  null if none / folder unreachable. Used by Restore. */
+    public static Uri latestAutoBackupUri(Context ctx) {
+        String folder = Prefs.sp(ctx).getString("auto_backup_folder", "");
+        if (folder == null || folder.isEmpty()) return null;
+        try {
+            Uri treeUri = Uri.parse(folder);
+            String docId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
+            String bestName = null, bestId = null;
+            try (Cursor cur = ctx.getContentResolver().query(children,
+                    new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                    null, null, null)) {
+                if (cur == null) return null;
+                while (cur.moveToNext()) {
+                    String dn = cur.getString(1);
+                    if (dn == null || !dn.startsWith(FILE_PREFIX)
+                            || dn.endsWith(".tmp.json") || dn.endsWith(".old.json"))
+                        continue;
+                    if (bestName == null || dn.compareTo(bestName) > 0) {
+                        bestName = dn; bestId = cur.getString(0);
+                    }
+                }
+            }
+            return bestId == null ? null
+                    : DocumentsContract.buildDocumentUriUsingTree(treeUri, bestId);
+        } catch (Exception e) { return null; }
+    }
+
+    /** Due when no backup has landed since the last 9:00 pm boundary
+     *  (missed days catch up at once), and not in failure backoff.
+     *  A manual Refresh earlier the same evening does not skip that
+     *  night's 9:00 pm backup. */
     public static boolean isAutoBackupDue(Context ctx) {
         SharedPreferences sp = Prefs.sp(ctx);
         String folder = sp.getString("auto_backup_folder", "");
@@ -773,15 +871,17 @@ public class BackupUtil {
         long now = System.currentTimeMillis();
         if (now < sp.getLong(K_NEXT_RETRY, 0)) return false;
         long last = sp.getLong("last_auto_backup_at", 0);
-        return last == 0 || now - last >= intervalMs(sp);
+        return last == 0 || last < lastDailyBoundary(now);
     }
 
     /**
-     * Schedule the next auto-backup check (daily/weekly) with a wakeup
-     * alarm. After a failure this honours the exponential-backoff retry
-     * time — it never pulls the retry earlier, so a lost folder permission
-     * cannot cause a 1-minute wakeup loop. With no folder set, any pending
-     * alarm is cancelled.
+     * Arm the daily 9:00 pm Asia/Dhaka wakeup alarm. After a failure
+     * the exponential-backoff retry time wins (never a wakeup loop);
+     * if a backup is already due (missed while off/closed) it fires
+     * within a minute. Exact alarm is used only if the system already
+     * allows it; otherwise the allow-while-idle alarm still wakes the
+     * app with the app closed (force-stop / OEM kill can still delay).
+     * No notification is ever posted for auto backup.
      */
     public static void schedule(Context ctx) {
         SharedPreferences sp = Prefs.sp(ctx);
@@ -800,13 +900,18 @@ public class BackupUtil {
         long now = System.currentTimeMillis();
         long retryAt = sp.getLong(K_NEXT_RETRY, 0);
         long when;
-        if (retryAt > now) {
-            when = retryAt; // backing off; do not wake earlier
-        } else {
-            long last = sp.getLong("last_auto_backup_at", 0);
-            when = Math.max(now + 60000L, last + intervalMs(sp));
+        if (retryAt > now) when = retryAt;
+        else if (isAutoBackupDue(ctx)) when = now + 60000L;
+        else when = nextDailyBoundary(now);
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31 && am.canScheduleExactAlarms())
+                am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, when, pi);
+            else
+                am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, when, pi);
+        } catch (Exception e) {
+            try { am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, when, pi); }
+            catch (Exception ignored) {}
         }
-        am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, when, pi);
     }
 
     /**
