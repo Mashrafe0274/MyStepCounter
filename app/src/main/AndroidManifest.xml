@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.mashrafe.stepcounter"
-    android:versionCode="24"
-    android:versionName="2.13">
+    android:versionCode="25"
+    android:versionName="2.14">
 
     <!-- Step counting + all data are fully offline.
          INTERNET is used ONLY for update check, weather and map tiles (opt-in). -->
@@ -26,6 +26,10 @@
 <!-- Let the app see Gallery/Photos handlers for image picking
          (Android 11+ package visibility). -->
     <queries>
+        <!-- See whether the Google Drive folder provider exists
+             (Backup > Google Drive), Android 11+ visibility. -->
+        <provider android:authorities="com.google.android.apps.docs.storage"/>
+        <provider android:authorities="com.google.android.apps.docs.storage.legacy"/>
         <intent>
             <action android:name="android.provider.action.PICK_IMAGES"/>
             <data android:mimeType="image/*"/>

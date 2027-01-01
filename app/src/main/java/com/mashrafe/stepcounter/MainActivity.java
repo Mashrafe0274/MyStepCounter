@@ -3870,7 +3870,76 @@ public class MainActivity extends Activity {
             .setNeutralButton(t("বাতিল","Cancel"),null)
             .show();
     }
+    static boolean isDriveUri(Uri uri){
+        if(uri==null) return false;
+        String a=uri.getAuthority();
+        return "com.google.android.apps.docs.storage".equals(a)
+            ||"com.google.android.apps.docs.storage.legacy".equals(a);
+    }
+    boolean driveProviderAvailable(){
+        try{
+            return getPackageManager().resolveContentProvider(
+                    "com.google.android.apps.docs.storage",0)!=null
+                ||getPackageManager().resolveContentProvider(
+                    "com.google.android.apps.docs.storage.legacy",0)!=null;
+        }catch(Exception e){ return false; }
+    }
+    /** A folder of this kind the user already granted once, so the
+     *  picker can open straight inside it (for Drive this is the only
+     *  reliable way to land in Drive: its document IDs are opaque
+     *  per-account values and its roots cannot be queried by apps,
+     *  so no fabricated "root" URI is ever sent — that silently fell
+     *  back to the phone's File Manager). */
+    Uri rememberedFolderUri(String kind){
+        String saved=sp().getString("auto_backup_"+kind+"_folder","");
+        try{
+            for(android.content.UriPermission perm
+                    :getContentResolver().getPersistedUriPermissions()){
+                if(!perm.isWritePermission()) continue;
+                Uri u=perm.getUri();
+                if(u.toString().equals(saved)
+                        &&isDriveUri(u)==kind.equals("drive")) return u;
+            }
+            for(android.content.UriPermission perm
+                    :getContentResolver().getPersistedUriPermissions()){
+                if(!perm.isWritePermission()) continue;
+                Uri u=perm.getUri();
+                if(isDriveUri(u)==kind.equals("drive")) return u;
+            }
+        }catch(Exception ignored){}
+        return null;
+    }
     void launchFolderPicker(String kind){
+        pendingFolderKind=kind;
+        if(kind.equals("drive")&&!driveProviderAvailable()){
+            new AlertDialog.Builder(this,dialogStyle())
+                .setTitle(t("☁️ Google Drive পাওয়া যায়নি","☁️ Google Drive not found"))
+                .setMessage(t("এই ফোনে Google Drive অ্যাপ পাওয়া যাচ্ছে না, তাই Drive Folder বাছা যাবে না। Google Drive অ্যাপ বসিয়ে নিজের অ্যাকাউন্টে ঢুকে আবার চেষ্টা করুন — অথবা এখন File Manager-এ Backup রাখুন।",
+                    "The Google Drive app was not found on this phone, so a Drive folder cannot be picked. Install Google Drive, sign in, and try again — or keep backups in File Manager for now."))
+                .setPositiveButton(t("📁 File Manager","📁 File Manager"),
+                    (d,w)->launchFolderPicker("file"))
+                .setNegativeButton(t("বাতিল","Cancel"),null)
+                .show();
+            return;
+        }
+        Uri remembered=rememberedFolderUri(kind);
+        if(kind.equals("drive")&&remembered==null){
+            // First Drive pick: Android gives apps no way to force the
+            // system picker open inside Drive, so say exactly where to
+            // tap instead of silently landing in the File Manager.
+            new AlertDialog.Builder(this,dialogStyle())
+                .setTitle(t("☁️ Google Drive Folder বাছুন","☁️ Pick a Google Drive folder"))
+                .setMessage(t("এরপর ফোনের Folder বাছার পর্দা খুলবে। সেখানে উপরের বাঁদিকের ☰ মেনু চাপুন, তারপর \"Google Drive\" চাপুন। Drive-এর ভেতরে পছন্দের Folder-এ ঢুকে \"Use this folder\" / \"এই Folder ব্যবহার করুন\" চাপুন, তারপর Allow দিন।\n\nএকবার Drive Folder বেছে দিলে পরেরবার এই বাটন সরাসরি ওই Drive Folder-এই খুলবে।",
+                    "The phone's folder picker opens next. Tap the ☰ menu at the top left, then tap \"Google Drive\". Go into the folder you want inside Drive, tap \"Use this folder\", then Allow.\n\nOnce a Drive folder is picked, this button opens straight in that Drive folder next time."))
+                .setPositiveButton(t("☁️ Drive Folder বাছুন","☁️ Pick Drive folder"),
+                    (d,w)->openFolderPicker("drive",null))
+                .setNegativeButton(t("বাতিল","Cancel"),null)
+                .show();
+            return;
+        }
+        openFolderPicker(kind,remembered);
+    }
+    void openFolderPicker(String kind,Uri remembered){
         pendingFolderKind=kind;
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -3878,17 +3947,47 @@ public class MainActivity extends Activity {
                 |Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                 |Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
         try{
-            if(kind.equals("drive"))
-                i.putExtra("android.provider.extra.INITIAL_URI",
-                    android.provider.DocumentsContract.buildDocumentUri(
-                        "com.google.android.apps.docs.storage","root"));
-            else
+            if(remembered!=null)
+                i.putExtra("android.provider.extra.INITIAL_URI",remembered);
+            else if(kind.equals("file")){
+                i.putExtra(Intent.EXTRA_LOCAL_ONLY,true);
                 i.putExtra("android.provider.extra.INITIAL_URI",
                     android.provider.DocumentsContract.buildDocumentUri(
                         "com.android.externalstorage.documents","primary:Download"));
+            }
+            // Drive with nothing remembered: no INITIAL_URI at all.
+            // A guessed Drive document ID is ignored by the picker and
+            // it falls back to the last (local) place — the old bug.
         }catch(Exception ignored){}
         try{ startActivityForResult(i,46); }
         catch(Exception e){ Toast.makeText(this,t("Folder বেছে নেওয়া যাচ্ছে না।","Cannot pick folder."),Toast.LENGTH_SHORT).show(); }
+    }
+    /** Save a picked folder. The kind is taken from where the folder
+     *  really is, never from which button was tapped. */
+    void acceptAutoBackupFolder(Uri uri){
+        String actualKind=isDriveUri(uri)?"drive":"file";
+        try{
+            getContentResolver().takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    |Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        }catch(Exception ignored){}
+        sp().edit().putString("auto_backup_folder",uri.toString())
+                .putString("auto_backup_folder_kind",actualKind)
+                .putString("auto_backup_"+actualKind+"_folder",uri.toString())
+                .apply();
+        BackupUtil.clearAutoBackupFailure(this);
+        new Thread(()->{
+            boolean ok=BackupUtil.writeAutoBackup(this);
+            BackupUtil.schedule(this);
+            handler.post(()->{
+                Toast.makeText(this,ok?t("✅ Auto Backup Folder বসানো হয়েছে, প্রথম Backup রাখা হয়েছে।",
+                        "✅ Auto Backup folder set, first backup written.")
+                        :t("Folder বসানো হয়েছে, কিন্তু প্রথম Backup লেখা যায়নি। Folder-এর অনুমতি দেখুন।",
+                          "Folder set, but the first backup could not be written. Check folder permission."),
+                        Toast.LENGTH_LONG).show();
+                render();
+            });
+        }).start();
     }
     /** Restore the newest auto-backup from the chosen folder (Yes/No
      *  confirmation in confirmRestore). Falls back to picking a file. */
@@ -4234,26 +4333,22 @@ public class MainActivity extends Activity {
         }else if(req==48){
             sendBugEmail(uri);
         }else if(req==46){
-            try{
-                getContentResolver().takePersistableUriPermission(uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        |Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            }catch(Exception ignored){}
-            sp().edit().putString("auto_backup_folder",uri.toString())
-                    .putString("auto_backup_folder_kind",pendingFolderKind).apply();
-            BackupUtil.clearAutoBackupFailure(this);
-            new Thread(()->{
-                boolean ok=BackupUtil.writeAutoBackup(this);
-                BackupUtil.schedule(this);
-                handler.post(()->{
-                    Toast.makeText(this,ok?t("✅ Auto Backup Folder বসানো হয়েছে, প্রথম Backup রাখা হয়েছে।",
-                            "✅ Auto Backup folder set, first backup written.")
-                            :t("Folder বসানো হয়েছে, কিন্তু প্রথম Backup লেখা যায়নি। Folder-এর অনুমতি দেখুন।",
-                              "Folder set, but the first backup could not be written. Check folder permission."),
-                            Toast.LENGTH_LONG).show();
-                    render();
-                });
-            }).start();
+            if(pendingFolderKind.equals("drive")&&!isDriveUri(uri)){
+                // Drive was asked for but a phone folder came back:
+                // never silently save it labelled as Drive.
+                new AlertDialog.Builder(this,dialogStyle())
+                    .setTitle(t("⚠️ এটা Google Drive নয়","⚠️ This is not Google Drive"))
+                    .setMessage(t("আপনি ফোনের File Manager-এর Folder বেছেছেন, Google Drive-এর নয়। এখানে রাখলে Backup ফোনেই থাকবে, Drive-এ যাবে না।\n\nDrive-এ রাখতে আবার বাছুন — Folder বাছার পর্দায় উপরের বাঁদিকের ☰ মেনু থেকে \"Google Drive\" চাপুন।",
+                        "You picked a folder in the phone's File Manager, not in Google Drive. Backups kept here stay on the phone and never reach Drive.\n\nTo keep them in Drive, pick again — in the folder picker tap \"Google Drive\" from the ☰ menu at the top left."))
+                    .setPositiveButton(t("☁️ আবার Drive বাছুন","☁️ Pick Drive again"),
+                        (d,w)->launchFolderPicker("drive"))
+                    .setNegativeButton(t("📁 এটাই File Manager হিসেবে রাখুন","📁 Keep as File Manager"),
+                        (d,w)->acceptAutoBackupFolder(uri))
+                    .setNeutralButton(t("বাতিল","Cancel"),null)
+                    .show();
+            }else{
+                acceptAutoBackupFolder(uri);
+            }
         }
     }
 

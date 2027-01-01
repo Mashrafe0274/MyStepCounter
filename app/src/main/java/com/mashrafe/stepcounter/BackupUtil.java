@@ -821,13 +821,18 @@ public class BackupUtil {
         return false;
     }
 
-    /** "drive" if the folder lives in Google Drive, else "file". */
+    /** "drive" only if the folder really lives in Google Drive
+     *  (exact provider authority), else "file". Never guessed from
+     *  the folder name or from which button was tapped. */
     public static String folderKind(Context ctx) {
         String folder = Prefs.sp(ctx).getString("auto_backup_folder", "");
-        if (folder != null && (folder.contains("com.google.android.apps.docs")
-                || folder.contains("drive"))) return "drive";
-        String k = Prefs.sp(ctx).getString("auto_backup_folder_kind", "");
-        return "drive".equals(k) ? "drive" : "file";
+        try {
+            String a = Uri.parse(folder).getAuthority();
+            if ("com.google.android.apps.docs.storage".equals(a)
+                    || "com.google.android.apps.docs.storage.legacy".equals(a))
+                return "drive";
+        } catch (Exception ignored) {}
+        return "file";
     }
 
     /** URI of the newest finished auto-backup file in the folder, or
