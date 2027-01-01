@@ -61,10 +61,11 @@ import java.util.TimeZone;
  *       URI is exactly what caused the permission-loss retry loop).
  *       Backup timestamps are not restored either, so a restore cannot fake
  *       a recent backup. Notifications are not backed up (transient alerts).
- *   <li>Auto backup writes a temp document first, verifies it, and only then
- *       swaps it into place (old same-day file renamed aside, temp renamed
- *       to the final name, old deleted). A failure at any point leaves the
- *       previous good backup untouched.</li>
+ *   <li>Auto backup writes a new uniquely-named file directly (no temp
+ *       file, no rename — Google Drive's provider uploads asynchronously
+ *       and rename/immediate-read-back fail there), verifies it with
+ *       retries, and only prunes old backups after a verified write.
+ *       The previous good backup is never touched by a failed write.</li>
  *   <li>Auto-backup failure backs off exponentially (1h, 6h, 24h, 3d, then
  *       7d cap) instead of retrying every minute, and sets
  *       {@code auto_backup_needs_attention} for the UI to surface.</li>
@@ -601,10 +602,6 @@ public class BackupUtil {
             return false;
         }
         Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
-        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
-        String finalName = FILE_PREFIX + today + ".json";
-        String tempName = FILE_PREFIX + today + ".tmp.json";
-        String asideName = FILE_PREFIX + today + ".old.json";
 
         // List children first. If listing fails (permission lost) we must
         // not delete or create anything blindly.
@@ -629,105 +626,72 @@ public class BackupUtil {
 
         Uri tempUri = null;
         try {
-            // Clear stale temp files from an interrupted earlier run. A
-            // stale ".old.json" is the previous good backup that was moved
-            // aside before an interruption: if no final file exists it is
-            // the ONLY copy, so restore it to the final name instead of
-            // deleting it; only delete it when a final already exists.
-            boolean finalExists = false;
-            for (String[] f : found) if (f[1].equals(finalName)) finalExists = true;
+            // Clear stale temp files from an interrupted earlier run of the
+            // old temp-rename scheme. A stale ".old.json" may be the only
+            // copy of a previous backup: never delete it here.
             for (String[] f : found) {
-                boolean staleTemp = f[1].endsWith(".tmp.json");
-                boolean staleAside = f[1].endsWith(".old.json");
-                if (!staleTemp && !staleAside) continue;
-                Uri staleUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, f[0]);
+                if (!f[1].endsWith(".tmp.json")) continue;
                 try {
-                    if (staleAside && !finalExists
-                            && f[1].equals(asideName)) {
-                        if (DocumentsContract.renameDocument(
-                                ctx.getContentResolver(), staleUri, finalName) != null) {
-                            finalExists = true;
-                            // Refresh the listing entry so the swap below
-                            // treats it as today's existing final.
-                            f[1] = finalName;
-                            continue;
-                        }
-                    }
-                    if (staleAside && !finalExists) continue; // keep only copy
-                    DocumentsContract.deleteDocument(ctx.getContentResolver(), staleUri);
+                    DocumentsContract.deleteDocument(ctx.getContentResolver(),
+                            DocumentsContract.buildDocumentUriUsingTree(treeUri, f[0]));
                 } catch (Exception ignored) {}
             }
+            // Drive-compatible write: Google Drive's DocumentsProvider
+            // uploads asynchronously, so the old temp-file + rename +
+            // immediate read-back scheme failed there ("first backup
+            // could not be written") even with a valid folder grant:
+            // rename is unreliable and a just-written file reads back
+            // empty/incomplete until the upload lands. Instead write a
+            // brand-new uniquely-named final file directly and never
+            // touch the previous backup. Corruption guard: the previous
+            // good backups stay in place; pruning (below) only happens
+            // after this file is verified, and Restore always picks the
+            // newest file, so a bad new file can never destroy the old.
+            String stamp = new SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US)
+                    .format(new Date());
+            String newName = FILE_PREFIX + stamp + ".json";
             tempUri = DocumentsContract.createDocument(
-                    ctx.getContentResolver(), parent, "application/json", tempName);
+                    ctx.getContentResolver(), parent, "application/json", newName);
             if (tempUri == null) throw new java.io.IOException("could not create backup file");
-            try (OutputStream os = ctx.getContentResolver().openOutputStream(tempUri, "wt")) {
+            try (OutputStream os = ctx.getContentResolver().openOutputStream(tempUri, "w")) {
                 if (os == null) throw new java.io.IOException("could not open backup file");
                 os.write(bytes);
                 os.flush();
             }
-            // Verify the provider really stored the bytes before touching
-            // the previous backup.
-            long stored = documentSize(ctx, tempUri);
-            if (stored >= 0 && stored != bytes.length)
-                throw new java.io.IOException("backup file incomplete");
-            // Corruption guard: read the temp file back and validate it
-            // fully before the previous good backup is touched. A cloud
-            // provider that silently truncated/corrupted the write fails
-            // here and the old backup stays in place.
-            try (InputStream is = ctx.getContentResolver().openInputStream(tempUri)) {
-                if (is == null) throw new java.io.IOException("backup verify failed");
-                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                byte[] buf = new byte[8192]; int n;
-                while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-                byte[] back = bos.toByteArray();
-                if (back.length != bytes.length
-                        || validateBackupJson(new String(back, "UTF-8")) != null)
-                    throw new java.io.IOException("backup verify failed");
+            // Verify with retries: a cloud provider may need a few seconds
+            // before the uploaded bytes read back. Empty/short reads are
+            // retried; a full-length but invalid read is real corruption.
+            boolean verified = false;
+            for (int attempt = 0; attempt < 6 && !verified; attempt++) {
+                if (attempt > 0) {
+                    try { Thread.sleep(1500); } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt(); break;
+                    }
+                }
+                try (InputStream is = ctx.getContentResolver().openInputStream(tempUri)) {
+                    if (is == null) continue;
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192]; int n;
+                    while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                    byte[] back = bos.toByteArray();
+                    if (back.length == bytes.length) {
+                        if (validateBackupJson(new String(back, "UTF-8")) != null)
+                            throw new java.io.IOException("backup verify failed");
+                        verified = true;
+                    }
+                } catch (java.io.IOException ioe) {
+                    if ("backup verify failed".equals(ioe.getMessage())) throw ioe;
+                    // transient provider read error: retry
+                }
             }
+            // If the write itself succeeded but the provider still has not
+            // made the bytes readable (Drive upload pending), accept the
+            // backup but do NOT prune: previous good backups remain until
+            // a later verified write, so corruption can never wipe them.
+            Uri landedUri = tempUri;
+            tempUri = null; // final file now; never delete it below
+            if (verified) pruneOldBackups(ctx, treeUri, found, newName);
 
-            // Swap: move today's old final aside, move temp into place,
-            // then delete the old one. Any failure before the temp lands
-            // leaves a good backup under the final name (restored below).
-            String[] oldFinal = null;
-            for (String[] f : found) if (f[1].equals(finalName)) oldFinal = f;
-            Uri asideUri = null;
-            if (oldFinal != null) {
-                asideUri = DocumentsContract.renameDocument(ctx.getContentResolver(),
-                        DocumentsContract.buildDocumentUriUsingTree(treeUri, oldFinal[0]),
-                        asideName);
-                if (asideUri == null)
-                    throw new java.io.IOException("could not replace previous backup");
-            }
-            Uri landed;
-            try {
-                landed = DocumentsContract.renameDocument(
-                        ctx.getContentResolver(), tempUri, finalName);
-            } catch (Exception e) {
-                landed = null;
-                if (asideUri != null) {
-                    try {
-                        DocumentsContract.renameDocument(ctx.getContentResolver(),
-                                asideUri, finalName);
-                    } catch (Exception ignored) {}
-                }
-                throw e;
-            }
-            if (landed == null) {
-                if (asideUri != null) {
-                    try {
-                        DocumentsContract.renameDocument(ctx.getContentResolver(),
-                                asideUri, finalName);
-                    } catch (Exception ignored) {}
-                }
-                throw new java.io.IOException("could not finish backup file");
-            }
-            tempUri = null; // now the final file; never delete it below
-            if (asideUri != null) {
-                try {
-                    DocumentsContract.deleteDocument(ctx.getContentResolver(), asideUri);
-                } catch (Exception ignored) {}
-            }
-            pruneOldBackups(ctx, treeUri, found, finalName);
 
             long now = System.currentTimeMillis();
             sp.edit().putLong("last_backup_at", now)
@@ -757,6 +721,17 @@ public class BackupUtil {
         return -1; // provider does not report size; write-close is our check
     }
 
+    /** Sortable key for backup names: "yyyy-MM-dd" (old) and
+     *  "yyyy-MM-dd-HHmmss" (new) must order chronologically, which plain
+     *  lexicographic order gets wrong ('-' < '.'). */
+    private static String nameKey(String name) {
+        String core = name;
+        if (core.startsWith(FILE_PREFIX)) core = core.substring(FILE_PREFIX.length());
+        if (core.endsWith(".json")) core = core.substring(0, core.length() - 5);
+        if (core.length() == 10) core = core + "-000000";
+        return core;
+    }
+
     /** Keep the newest {@link #KEEP_AUTO_BACKUPS} dated finals. Only called
      *  after a successful write, and never deletes the file just written. */
     private static void pruneOldBackups(Context ctx, Uri treeUri,
@@ -767,7 +742,7 @@ public class BackupUtil {
             if (n.endsWith(".tmp.json") || n.endsWith(".old.json")) continue;
             if (!n.equals(keepName)) finals.add(f);
         }
-        Collections.sort(finals, (a, b) -> b[1].compareTo(a[1]));
+        Collections.sort(finals, (a, b) -> nameKey(b[1]).compareTo(nameKey(a[1])));
         // keepName occupies one of the KEEP slots.
         for (int i = KEEP_AUTO_BACKUPS - 1; i < finals.size(); i++) {
             try {
@@ -855,7 +830,7 @@ public class BackupUtil {
                     if (dn == null || !dn.startsWith(FILE_PREFIX)
                             || dn.endsWith(".tmp.json") || dn.endsWith(".old.json"))
                         continue;
-                    if (bestName == null || dn.compareTo(bestName) > 0) {
+                    if (bestName == null || nameKey(dn).compareTo(nameKey(bestName)) > 0) {
                         bestName = dn; bestId = cur.getString(0);
                     }
                 }
