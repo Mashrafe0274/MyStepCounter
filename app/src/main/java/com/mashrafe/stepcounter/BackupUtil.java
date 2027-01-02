@@ -11,11 +11,9 @@ import org.json.JSONObject;
 
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Calendar;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -61,11 +59,18 @@ import java.util.TimeZone;
  *       URI is exactly what caused the permission-loss retry loop).
  *       Backup timestamps are not restored either, so a restore cannot fake
  *       a recent backup. Notifications are not backed up (transient alerts).
- *   <li>Auto backup writes a new uniquely-named file directly (no temp
- *       file, no rename — Google Drive's provider uploads asynchronously
- *       and rename/immediate-read-back fail there), verifies it with
- *       retries, and only prunes old backups after a verified write.
- *       The previous good backup is never touched by a failed write.</li>
+ *   <li>Auto backup keeps exactly ONE file in the folder
+ *       ({@link #FIXED_NAME}) and overwrites that same document on every
+ *       run — no new timestamp-named file is created, so Google Drive
+ *       does not raise a fresh-upload notification each time. The file
+ *       holds two independent slot lines (previous good backup first,
+ *       new backup second), each with a SHA-256 checksum of its inner
+ *       backup JSON: the new data is validated before anything is
+ *       written, and if a write is torn or fails verification the
+ *       previous slot line still parses and restores. Old
+ *       timestamp-named backups are still readable for Restore and are
+ *       removed only after a verified single-file write that already
+ *       carries their newest valid data as its previous slot.</li>
  *   <li>Auto-backup failure backs off exponentially (1h, 6h, 24h, 3d, then
  *       7d cap) instead of retrying every minute, and sets
  *       {@code auto_backup_needs_attention} for the UI to surface.</li>
@@ -80,7 +85,10 @@ public class BackupUtil {
     public static final int MIN_SUPPORTED_VERSION = 1;
 
     private static final String FILE_PREFIX = "my-step-counter-backup-";
-    private static final int KEEP_AUTO_BACKUPS = 10;
+    /** The one and only auto-backup file in the chosen folder. Every
+     *  Refresh / daily 9:00 pm run overwrites this same document. */
+    public static final String FIXED_NAME = "my-step-counter-backup.json";
+    private static final String SLOT_MAGIC = "msc_slot";
 
     // ---- preference keys that must never leave / re-enter the device ----
     private static boolean isTransientKey(String k) {
@@ -364,11 +372,126 @@ public class BackupUtil {
      *  reported, never treated as an empty-but-valid backup. */
     public static String validateBackupJson(String text) {
         if (text == null || text.trim().isEmpty()) return "empty backup";
+        if (extractBestBackupJson(text) != null) return null;
         try {
             return validateBackup(new JSONObject(text));
         } catch (Exception e) {
             return "not a valid backup file";
         }
+    }
+
+    // ===================== single-file slot format =====================
+    // The auto-backup file is one or two lines. Each line is a JSON
+    // object {"msc_slot":1,"seq":N,"created_at":ms,"sha256":hex,
+    // "data":"<inner backup JSON as a string>"}. Line 1 is the previous
+    // good backup, line 2 the newest. Lines parse independently, so a
+    // torn overwrite that cuts line 2 still leaves line 1 restorable,
+    // and the checksum proves a line was not silently corrupted.
+    // A plain (pre-slot) backup JSON — old timestamp files and manual
+    // exports — is also accepted everywhere via extractBestBackupJson.
+
+    static class Slot {
+        long seq, createdAt;
+        String data, line;
+    }
+
+    static String sha256Hex(String text) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) sb.append(String.format(Locale.US, "%02x", b));
+            return sb.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    /** One slot line for {@code innerJson}, or null if it is not a
+     *  valid backup (nothing invalid is ever written). */
+    static String makeSlotLine(long seq, long createdAt, String innerJson) {
+        if (innerJson == null || validateBackupJsonPlain(innerJson) != null)
+            return null;
+        try {
+            JSONObject o = new JSONObject();
+            o.put(SLOT_MAGIC, 1);
+            o.put("seq", seq);
+            o.put("created_at", createdAt);
+            o.put("sha256", sha256Hex(innerJson));
+            o.put("data", innerJson);
+            return o.toString();
+        } catch (Exception e) { return null; }
+    }
+
+    private static String validateBackupJsonPlain(String text) {
+        if (text == null || text.trim().isEmpty()) return "empty backup";
+        try {
+            return validateBackup(new JSONObject(text));
+        } catch (Exception e) {
+            return "not a valid backup file";
+        }
+    }
+
+    /** All checksum-valid, restorable slots in file text, oldest first.
+     *  A plain backup file counts as one seq-0 slot. */
+    static List<Slot> parseSlots(String text) {
+        List<Slot> out = new ArrayList<>();
+        if (text == null || text.trim().isEmpty()) return out;
+        for (String rawLine : text.split("\n")) {
+            String line = rawLine.trim();
+            if (line.isEmpty() || !line.contains("\"" + SLOT_MAGIC + "\""))
+                continue;
+            try {
+                JSONObject o = new JSONObject(line);
+                if (o.optInt(SLOT_MAGIC, 0) != 1) continue;
+                String data = o.optString("data", "");
+                if (data.isEmpty()) continue;
+                if (!sha256Hex(data).equals(o.optString("sha256", "")))
+                    continue;
+                if (validateBackupJsonPlain(data) != null) continue;
+                Slot sl = new Slot();
+                sl.seq = o.optLong("seq", 0);
+                sl.createdAt = o.optLong("created_at", 0);
+                if (sl.createdAt <= 0) {
+                    try {
+                        sl.createdAt = new JSONObject(data)
+                                .optLong("created_at", 0);
+                    } catch (Exception ignored) {}
+                }
+                sl.data = data;
+                sl.line = line;
+                out.add(sl);
+            } catch (Exception ignored) {
+            }
+        }
+        if (out.isEmpty() && validateBackupJsonPlain(text) == null) {
+            Slot sl = new Slot();
+            sl.seq = 0;
+            sl.data = text;
+            try {
+                sl.createdAt = new JSONObject(text).optLong("created_at", 0);
+            } catch (Exception ignored) {}
+            sl.line = makeSlotLine(0, sl.createdAt, text);
+            if (sl.line != null) out.add(sl);
+        }
+        Collections.sort(out, (a, b) -> a.seq != b.seq
+                ? Long.compare(a.seq, b.seq)
+                : Long.compare(a.createdAt, b.createdAt));
+        return out;
+    }
+
+    static Slot bestSlot(String text) {
+        List<Slot> slots = parseSlots(text);
+        return slots.isEmpty() ? null : slots.get(slots.size() - 1);
+    }
+
+    /**
+     * Inner backup JSON of the newest valid slot in {@code text}, the
+     * text itself if it is a plain (old/manual) backup, or null if no
+     * restorable backup is in there. Restore paths must use this so
+     * both the single slot file and old timestamp files restore.
+     */
+    public static String extractBestBackupJson(String text) {
+        Slot best = bestSlot(text);
+        return best == null ? null : best.data;
     }
 
     public static boolean isValidBackup(JSONObject root) {
@@ -567,14 +690,119 @@ public class BackupUtil {
                     && e.getMessage().toLowerCase(Locale.US).contains("permission"));
     }
 
+    /** One child document of the backup folder. */
+    private static class Child {
+        String docId, name;
+        long size = -1, lastModified = 0;
+        Uri uri;
+    }
+
+    private static boolean isFixedName(String name) {
+        if (name == null) return false;
+        if (name.equals(FIXED_NAME)) return true;
+        return name.startsWith("my-step-counter-backup (")
+                && name.endsWith(").json");
+    }
+
+    /** Files this app owns in the folder (fixed file, old timestamp
+     *  backups, stale temp/old files). Nothing else is ever touched. */
+    private static boolean isOurBackupName(String name) {
+        return name != null && (isFixedName(name)
+                || name.startsWith(FILE_PREFIX));
+    }
+
+    private static List<Child> listChildren(Context ctx, Uri treeUri,
+                                            String docId) throws Exception {
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(
+                treeUri, docId);
+        String[] cols = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED};
+        List<Child> out = new ArrayList<>();
+        Cursor cur = null;
+        try {
+            try {
+                cur = ctx.getContentResolver().query(children, cols,
+                        null, null, null);
+            } catch (Exception e) {
+                cur = ctx.getContentResolver().query(children,
+                        new String[]{cols[0], cols[1]}, null, null, null);
+            }
+            if (cur == null)
+                throw new SecurityException("cannot list backup folder");
+            int sizeIdx = cur.getColumnIndex(
+                    DocumentsContract.Document.COLUMN_SIZE);
+            int modIdx = cur.getColumnIndex(
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+            while (cur.moveToNext()) {
+                Child c = new Child();
+                c.docId = cur.getString(0);
+                c.name = cur.getString(1);
+                if (sizeIdx >= 0 && !cur.isNull(sizeIdx))
+                    c.size = cur.getLong(sizeIdx);
+                if (modIdx >= 0 && !cur.isNull(modIdx))
+                    c.lastModified = cur.getLong(modIdx);
+                c.uri = DocumentsContract.buildDocumentUriUsingTree(
+                        treeUri, c.docId);
+                out.add(c);
+            }
+        } finally {
+            if (cur != null) cur.close();
+        }
+        return out;
+    }
+
+    /** Read a whole document. Throws on any read failure; a short read
+     *  against a known size is a failure too (provider still syncing),
+     *  never silently treated as the file's real content. */
+    private static byte[] readDocument(Context ctx, Child c) throws Exception {
+        try (InputStream is = ctx.getContentResolver().openInputStream(c.uri)) {
+            if (is == null) throw new java.io.IOException("cannot open file");
+            java.io.ByteArrayOutputStream bos =
+                    new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            byte[] bytes = bos.toByteArray();
+            if (c.size > 0 && bytes.length < c.size)
+                throw new java.io.IOException("short read");
+            return bytes;
+        }
+    }
+
+    /** Overwrite the SAME document in place (truncate + write). No new
+     *  file, no rename, no delete: Drive sees one file being updated. */
+    private static void overwriteDocument(Context ctx, Uri uri, byte[] bytes)
+            throws Exception {
+        Exception last = null;
+        for (String mode : new String[]{"wt", "w"}) {
+            try (OutputStream os = ctx.getContentResolver()
+                    .openOutputStream(uri, mode)) {
+                if (os == null)
+                    throw new java.io.IOException("could not open backup file");
+                os.write(bytes);
+                os.flush();
+                return;
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw last;
+    }
+
     /**
-     * Write today's auto backup (no routes/coords) into the picked folder.
-     * Temp-then-replace: the previous good backup is only removed after the
-     * new file is fully written and verified, and pruning happens only
-     * after a successful swap. On failure the backoff state is recorded
-     * (see {@link #schedule(Context)}); the caller should still call
-     * {@code schedule()} to arm the (backed-off) retry.
-     * @return true only if a verified backup file is in place.
+     * Write the auto backup (no routes/coords) into the picked folder,
+     * overwriting the one fixed file. Manual Refresh and the daily
+     * 9:00 pm run both come through here, so both behave identically.
+     * The new backup is generated and validated before the folder is
+     * touched; the previous good backup is carried as the first slot
+     * line of the same file, so a failed/torn write still leaves a
+     * restorable backup. Old timestamp files are deleted only after
+     * the single file is verified to hold both slots.
+     * @return true only if the new backup is in place (or, on Google
+     *         Drive, written and merely awaiting read-back sync — in
+     *         that case nothing is deleted yet).
      */
     public static boolean writeAutoBackup(Context ctx) {
         synchronized (AUTO_LOCK) { return writeAutoBackupLocked(ctx); }
@@ -583,14 +811,18 @@ public class BackupUtil {
         SharedPreferences sp = Prefs.sp(ctx);
         String folder = sp.getString("auto_backup_folder", "");
         if (folder == null || folder.isEmpty()) return false;
+
         String json = autoBackupJson(ctx);
-        if (json == null) {
+        if (json == null || validateBackupJsonPlain(json) != null) {
             recordFailure(ctx, "could not generate backup data", false);
             return false;
         }
-        byte[] bytes;
-        try { bytes = json.getBytes("UTF-8"); }
-        catch (Exception e) { recordFailure(ctx, "encoding failed", false); return false; }
+        long now = System.currentTimeMillis();
+        long createdAt = now;
+        try {
+            long ca = new JSONObject(json).optLong("created_at", 0);
+            if (ca > 0) createdAt = ca;
+        } catch (Exception ignored) {}
 
         Uri treeUri;
         String docId;
@@ -602,123 +834,188 @@ public class BackupUtil {
             return false;
         }
         Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+        boolean isDrive = "drive".equals(folderKind(ctx));
 
-        // List children first. If listing fails (permission lost) we must
-        // not delete or create anything blindly.
-        List<String[]> found = new ArrayList<>(); // [docId, displayName]
+        List<Child> ours = new ArrayList<>();
         try {
-            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
-            try (Cursor cur = ctx.getContentResolver().query(children,
-                    new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                            DocumentsContract.Document.COLUMN_DISPLAY_NAME},
-                    null, null, null)) {
-                if (cur == null) throw new SecurityException("cannot list backup folder");
-                while (cur.moveToNext()) {
-                    String dn = cur.getString(1);
-                    if (dn != null && dn.startsWith(FILE_PREFIX))
-                        found.add(new String[]{cur.getString(0), dn});
-                }
-            }
+            for (Child c : listChildren(ctx, treeUri, docId))
+                if (isOurBackupName(c.name)) ours.add(c);
         } catch (Exception e) {
-            recordFailure(ctx, "cannot access backup folder", isPermissionError(e));
-            return false;
-        }
-
-        Uri tempUri = null;
-        try {
-            // Clear stale temp files from an interrupted earlier run of the
-            // old temp-rename scheme. A stale ".old.json" may be the only
-            // copy of a previous backup: never delete it here.
-            for (String[] f : found) {
-                if (!f[1].endsWith(".tmp.json")) continue;
-                try {
-                    DocumentsContract.deleteDocument(ctx.getContentResolver(),
-                            DocumentsContract.buildDocumentUriUsingTree(treeUri, f[0]));
-                } catch (Exception ignored) {}
-            }
-            // Drive-compatible write: Google Drive's DocumentsProvider
-            // uploads asynchronously, so the old temp-file + rename +
-            // immediate read-back scheme failed there ("first backup
-            // could not be written") even with a valid folder grant:
-            // rename is unreliable and a just-written file reads back
-            // empty/incomplete until the upload lands. Instead write a
-            // brand-new uniquely-named final file directly and never
-            // touch the previous backup. Corruption guard: the previous
-            // good backups stay in place; pruning (below) only happens
-            // after this file is verified, and Restore always picks the
-            // newest file, so a bad new file can never destroy the old.
-            String stamp = new SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US)
-                    .format(new Date());
-            String newName = FILE_PREFIX + stamp + ".json";
-            tempUri = DocumentsContract.createDocument(
-                    ctx.getContentResolver(), parent, "application/json", newName);
-            if (tempUri == null) throw new java.io.IOException("could not create backup file");
-            try (OutputStream os = ctx.getContentResolver().openOutputStream(tempUri, "w")) {
-                if (os == null) throw new java.io.IOException("could not open backup file");
-                os.write(bytes);
-                os.flush();
-            }
-            // Verify with retries: a cloud provider may need a few seconds
-            // before the uploaded bytes read back. Empty/short reads are
-            // retried; a full-length but invalid read is real corruption.
-            boolean verified = false;
-            for (int attempt = 0; attempt < 6 && !verified; attempt++) {
-                if (attempt > 0) {
-                    try { Thread.sleep(1500); } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt(); break;
-                    }
-                }
-                try (InputStream is = ctx.getContentResolver().openInputStream(tempUri)) {
-                    if (is == null) continue;
-                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                    byte[] buf = new byte[8192]; int n;
-                    while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-                    byte[] back = bos.toByteArray();
-                    if (back.length == bytes.length) {
-                        if (validateBackupJson(new String(back, "UTF-8")) != null)
-                            throw new java.io.IOException("backup verify failed");
-                        verified = true;
-                    }
-                } catch (java.io.IOException ioe) {
-                    if ("backup verify failed".equals(ioe.getMessage())) throw ioe;
-                    // transient provider read error: retry
-                }
-            }
-            // If the write itself succeeded but the provider still has not
-            // made the bytes readable (Drive upload pending), accept the
-            // backup but do NOT prune: previous good backups remain until
-            // a later verified write, so corruption can never wipe them.
-            Uri landedUri = tempUri;
-            tempUri = null; // final file now; never delete it below
-            if (verified) pruneOldBackups(ctx, treeUri, found, newName);
-
-
-            long now = System.currentTimeMillis();
-            sp.edit().putLong("last_backup_at", now)
-                    .putLong("last_auto_backup_at", now).apply();
-            clearAutoBackupFailure(ctx);
-            return true;
-        } catch (Exception e) {
-            if (tempUri != null) {
-                try {
-                    DocumentsContract.deleteDocument(ctx.getContentResolver(), tempUri);
-                } catch (Exception ignored) {}
-            }
-            recordFailure(ctx,
-                    e.getMessage() == null ? "backup write failed" : e.getMessage(),
+            recordFailure(ctx, "cannot access backup folder",
                     isPermissionError(e));
             return false;
         }
-    }
+        Child fixed = null;
+        List<Child> others = new ArrayList<>();
+        for (Child c : ours) {
+            if (isFixedName(c.name)
+                    && (fixed == null || c.name.equals(FIXED_NAME))) {
+                if (fixed != null) others.add(fixed);
+                fixed = c;
+            } else {
+                others.add(c);
+            }
+        }
+        Collections.sort(others, (a, b) -> {
+            boolean aTmp = a.name.endsWith(".tmp.json")
+                    || a.name.endsWith(".old.json");
+            boolean bTmp = b.name.endsWith(".tmp.json")
+                    || b.name.endsWith(".old.json");
+            if (aTmp != bTmp) return aTmp ? 1 : -1;
+            return nameKey(b.name).compareTo(nameKey(a.name));
+        });
 
-    private static long documentSize(Context ctx, Uri uri) {
-        try (Cursor cur = ctx.getContentResolver().query(uri,
-                new String[]{DocumentsContract.Document.COLUMN_SIZE},
-                null, null, null)) {
-            if (cur != null && cur.moveToFirst() && !cur.isNull(0))
-                return cur.getLong(0);
-        } catch (Exception ignored) {}
-        return -1; // provider does not report size; write-close is our check
+        Slot prev = null;
+        byte[] originalFixedBytes = null;
+        boolean fixedReadFailed = false;
+        boolean cleanupSafe = true;
+        List<Child> toRead = new ArrayList<>();
+        if (fixed != null) toRead.add(fixed);
+        for (int k = 0; k < Math.min(2, others.size()); k++)
+            toRead.add(others.get(k));
+        for (Child c : toRead) {
+            try {
+                byte[] bytes = readDocument(ctx, c);
+                if (c == fixed) originalFixedBytes = bytes;
+                Slot best = bestSlot(new String(bytes, "UTF-8"));
+                if (best != null && (prev == null
+                        || best.createdAt > prev.createdAt
+                        || (best.createdAt == prev.createdAt
+                            && best.seq > prev.seq)))
+                    prev = best;
+                if (best == null && bytes.length == 0 && c == fixed
+                        && isDrive && c.lastModified > 0
+                        && now - c.lastModified < 10L * 60 * 1000) {
+                    fixedReadFailed = true;
+                }
+            } catch (Exception e) {
+                cleanupSafe = false;
+                if (c == fixed) fixedReadFailed = true;
+            }
+        }
+        if (fixed != null && fixedReadFailed && prev == null) {
+            recordFailure(ctx, "previous backup could not be read", false);
+            return false;
+        }
+        if (prev == null && !others.isEmpty()) cleanupSafe = false;
+
+        long newSeq = (prev == null ? 0 : prev.seq) + 1;
+        String newLine = makeSlotLine(newSeq, createdAt, json);
+        if (newLine == null) {
+            recordFailure(ctx, "could not generate backup data", false);
+            return false;
+        }
+        String fileText = (prev == null ? "" : prev.line + "\n")
+                + newLine + "\n";
+        Slot check = bestSlot(fileText);
+        if (check == null || check.seq != newSeq
+                || !json.equals(check.data)
+                || (prev != null && parseSlots(fileText).size() < 2)) {
+            recordFailure(ctx, "backup validation failed", false);
+            return false;
+        }
+        byte[] bytes;
+        try { bytes = fileText.getBytes("UTF-8"); }
+        catch (Exception e) {
+            recordFailure(ctx, "encoding failed", false);
+            return false;
+        }
+
+        Uri targetUri;
+        String targetDocId;
+        try {
+            if (fixed != null) {
+                targetUri = fixed.uri;
+                targetDocId = fixed.docId;
+            } else {
+                targetUri = DocumentsContract.createDocument(
+                        ctx.getContentResolver(), parent,
+                        "application/json", FIXED_NAME);
+                if (targetUri == null)
+                    throw new java.io.IOException(
+                            "could not create backup file");
+                targetDocId = DocumentsContract.getDocumentId(targetUri);
+            }
+            overwriteDocument(ctx, targetUri, bytes);
+        } catch (Exception e) {
+            recordFailure(ctx,
+                    e.getMessage() == null ? "backup write failed"
+                            : e.getMessage(),
+                    isPermissionError(e));
+            return false;
+        }
+
+        Child target = new Child();
+        target.docId = targetDocId;
+        target.name = FIXED_NAME;
+        target.uri = targetUri;
+        target.size = -1;
+        boolean verified = false;
+        boolean prevStillThere = false;
+        boolean sawAnyValid = false;
+        for (int attempt = 0; attempt < 6 && !verified; attempt++) {
+            if (attempt > 0) {
+                try { Thread.sleep(1500); }
+                catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            try {
+                byte[] back = readDocument(ctx, target);
+                List<Slot> slots = parseSlots(new String(back, "UTF-8"));
+                for (Slot sl : slots) {
+                    sawAnyValid = true;
+                    if (sl.seq == newSeq && json.equals(sl.data))
+                        verified = true;
+                    if (prev != null && sl.seq == prev.seq
+                            && prev.data.equals(sl.data))
+                        prevStillThere = true;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (!verified) {
+            if (isDrive && !prevStillThere && !sawAnyValid) {
+                sp.edit().putLong("last_backup_at", now)
+                        .putLong("last_auto_backup_at", now).apply();
+                clearAutoBackupFailure(ctx);
+                return true;
+            }
+            if (prevStillThere) {
+                recordFailure(ctx, "backup verify failed", false);
+                return false;
+            }
+            if (!isDrive) {
+                try {
+                    byte[] repair = originalFixedBytes != null
+                            ? originalFixedBytes
+                            : prev != null
+                                ? (prev.line + "\n").getBytes("UTF-8")
+                                : bytes;
+                    overwriteDocument(ctx, targetUri, repair);
+                } catch (Exception ignored) {}
+            }
+            recordFailure(ctx, "backup verify failed", false);
+            return false;
+        }
+
+        if (cleanupSafe) {
+            for (Child c : ours) {
+                if (c.docId != null && c.docId.equals(targetDocId)) continue;
+                try {
+                    DocumentsContract.deleteDocument(
+                            ctx.getContentResolver(), c.uri);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        sp.edit().putLong("last_backup_at", now)
+                .putLong("last_auto_backup_at", now).apply();
+        clearAutoBackupFailure(ctx);
+        return true;
     }
 
     /** Sortable key for backup names: "yyyy-MM-dd" (old) and
@@ -730,27 +1027,6 @@ public class BackupUtil {
         if (core.endsWith(".json")) core = core.substring(0, core.length() - 5);
         if (core.length() == 10) core = core + "-000000";
         return core;
-    }
-
-    /** Keep the newest {@link #KEEP_AUTO_BACKUPS} dated finals. Only called
-     *  after a successful write, and never deletes the file just written. */
-    private static void pruneOldBackups(Context ctx, Uri treeUri,
-                                        List<String[]> found, String keepName) {
-        List<String[]> finals = new ArrayList<>();
-        for (String[] f : found) {
-            String n = f[1];
-            if (n.endsWith(".tmp.json") || n.endsWith(".old.json")) continue;
-            if (!n.equals(keepName)) finals.add(f);
-        }
-        Collections.sort(finals, (a, b) -> nameKey(b[1]).compareTo(nameKey(a[1])));
-        // keepName occupies one of the KEEP slots.
-        for (int i = KEEP_AUTO_BACKUPS - 1; i < finals.size(); i++) {
-            try {
-                DocumentsContract.deleteDocument(ctx.getContentResolver(),
-                        DocumentsContract.buildDocumentUriUsingTree(
-                                treeUri, finals.get(i)[0]));
-            } catch (Exception ignored) {}
-        }
     }
 
     // Fixed daily auto-backup time: 9:00 pm Asia/Dhaka, every day,
@@ -810,34 +1086,65 @@ public class BackupUtil {
         return "file";
     }
 
-    /** URI of the newest finished auto-backup file in the folder, or
-     *  null if none / folder unreachable. Used by Restore. */
-    public static Uri latestAutoBackupUri(Context ctx) {
+    /** Backup documents in restore order: the fixed single file first,
+     *  then old timestamp backups newest-first. */
+    private static List<Child> backupCandidates(Context ctx) {
+        List<Child> out = new ArrayList<>();
         String folder = Prefs.sp(ctx).getString("auto_backup_folder", "");
-        if (folder == null || folder.isEmpty()) return null;
+        if (folder == null || folder.isEmpty()) return out;
         try {
             Uri treeUri = Uri.parse(folder);
             String docId = DocumentsContract.getTreeDocumentId(treeUri);
-            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
-            String bestName = null, bestId = null;
-            try (Cursor cur = ctx.getContentResolver().query(children,
-                    new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                            DocumentsContract.Document.COLUMN_DISPLAY_NAME},
-                    null, null, null)) {
-                if (cur == null) return null;
-                while (cur.moveToNext()) {
-                    String dn = cur.getString(1);
-                    if (dn == null || !dn.startsWith(FILE_PREFIX)
-                            || dn.endsWith(".tmp.json") || dn.endsWith(".old.json"))
-                        continue;
-                    if (bestName == null || nameKey(dn).compareTo(nameKey(bestName)) > 0) {
-                        bestName = dn; bestId = cur.getString(0);
-                    }
-                }
+            List<Child> fixed = new ArrayList<>();
+            List<Child> others = new ArrayList<>();
+            for (Child c : listChildren(ctx, treeUri, docId)) {
+                if (!isOurBackupName(c.name)) continue;
+                if (isFixedName(c.name)) fixed.add(c);
+                else others.add(c);
             }
-            return bestId == null ? null
-                    : DocumentsContract.buildDocumentUriUsingTree(treeUri, bestId);
-        } catch (Exception e) { return null; }
+            Collections.sort(others, (a, b) -> {
+                boolean aTmp = a.name.endsWith(".tmp.json")
+                        || a.name.endsWith(".old.json");
+                boolean bTmp = b.name.endsWith(".tmp.json")
+                        || b.name.endsWith(".old.json");
+                if (aTmp != bTmp) return aTmp ? 1 : -1;
+                return nameKey(b.name).compareTo(nameKey(a.name));
+            });
+            out.addAll(fixed);
+            out.addAll(others);
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    /** URI of the single auto-backup file (or, before migration, the
+     *  newest old timestamp backup), or null if none / unreachable. */
+    public static Uri latestAutoBackupUri(Context ctx) {
+        List<Child> candidates = backupCandidates(ctx);
+        return candidates.isEmpty() ? null : candidates.get(0).uri;
+    }
+
+    /**
+     * Inner backup JSON of the newest restorable backup in the chosen
+     * folder — from the single slot file, or from an old timestamp
+     * backup if that is newer / the single file is unreadable. Null if
+     * no valid backup is found. Used by Restore.
+     */
+    public static String readLatestBackupJson(Context ctx) {
+        Slot best = null;
+        int checked = 0;
+        for (Child c : backupCandidates(ctx)) {
+            if (checked >= 5) break;
+            checked++;
+            try {
+                Slot sl = bestSlot(new String(
+                        readDocument(ctx, c), "UTF-8"));
+                if (sl != null && (best == null
+                        || sl.createdAt > best.createdAt))
+                    best = sl;
+            } catch (Exception ignored) {
+            }
+        }
+        return best == null ? null : best.data;
     }
 
     /** Due when no backup has landed since the last 9:00 pm boundary

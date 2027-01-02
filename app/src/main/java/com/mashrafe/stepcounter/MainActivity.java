@@ -2328,7 +2328,8 @@ public class MainActivity extends Activity {
                 :lastAuto>0?t("শেষ Backup: ","Last backup: ")
                     +new SimpleDateFormat("d MMM yyyy, h:mm a",Locale.ENGLISH).format(new Date(lastAuto))
                     +" • "+(BackupUtil.folderKind(this).equals("drive")?"Google Drive":"File Manager")
-                    +t(" • প্রতিদিন রাত ৯:০০টা"," • Daily 9:00 pm")
+                    +t(" • প্রতিদিন রাত ৯:০০টা • একটাই ফাইলে Backup থাকে",
+                        " • Daily 9:00 pm • single backup file")
                     +(BackupUtil.autoBackupNeedsAttention(this)
                         ?t(" • ⚠️ শেষ চেষ্টা ব্যর্থ হয়েছে"," • ⚠️ last attempt failed")
                         :t(" • ✅ সফল"," • ✅ OK"))
@@ -2372,8 +2373,8 @@ public class MainActivity extends Activity {
             boolean ok=BackupUtil.writeAutoBackup(this);
             BackupUtil.schedule(this);
             handler.post(()->{
-                if(ok) Toast.makeText(this,t("✅ একই Folder-এ Backup হয়ে গেছে।",
-                        "✅ Backed up to the same folder."),Toast.LENGTH_LONG).show();
+                if(ok) Toast.makeText(this,t("✅ একই Folder-এর একটাই ফাইলে Backup হয়ে গেছে।",
+                        "✅ Backed up into the single file in the same folder."),Toast.LENGTH_LONG).show();
                 else if(BackupUtil.autoBackupNeedsAttention(this))
                     showAutoBackupAttention();
                 else Toast.makeText(this,t("Backup হয়নি। Folder-টা আছে কিনা দেখুন।",
@@ -3728,8 +3729,8 @@ public class MainActivity extends Activity {
         }
         addAutoBackupReloadRow(da);
         settingRow(da,"🗂️",t("Auto Backup Folder (Change Folder)","Auto Backup Folder (Change Folder)"),
-            t("File Manager বা Google Drive থেকে একবার Folder বেছে দিন — প্রতিদিন রাত ৯:০০টায় (Asia/Dhaka) অ্যাপ বন্ধ থাকলেও নিজে নিজে Backup হবে। কোনো notification আসবে না। অ্যাপ মুছলেও ফাইল থেকে যাবে।",
-              "Pick once from File Manager or Google Drive — backs up daily at 9:00 pm (Asia/Dhaka), even with the app closed. No notification. Survives uninstall."),
+            t("File Manager বা Google Drive থেকে একবার Folder বেছে দিন — প্রতিদিন রাত ৯:০০টায় (Asia/Dhaka) অ্যাপ বন্ধ থাকলেও নিজে নিজে Backup হবে। Folder-এ একটাই Backup ফাইল থাকবে, প্রতিবার ওই ফাইলেই overwrite হবে। কোনো notification আসবে না। অ্যাপ মুছলেও ফাইল থেকে যাবে।",
+              "Pick once from File Manager or Google Drive — backs up daily at 9:00 pm (Asia/Dhaka), even with the app closed. One backup file stays in the folder, overwritten each time. No notification. Survives uninstall."),
             sp().getString("auto_backup_folder","").isEmpty()?t("বসানো হয়নি","Not set")
                 :!BackupUtil.hasFolderPermission(this)?t("⚠️ Permission নেই","⚠️ No permission")
                 :t("বসানো আছে ✓","Set ✓"),
@@ -3991,17 +3992,9 @@ public class MainActivity extends Activity {
     void restoreFromAutoFolder(){
         Toast.makeText(this,t("সর্বশেষ Backup খোঁজা হচ্ছে…","Looking for the latest backup…"),Toast.LENGTH_SHORT).show();
         new Thread(()->{
-            Uri uri=BackupUtil.latestAutoBackupUri(this);
-            String text=null;
-            if(uri!=null){
-                try(InputStream is=getContentResolver().openInputStream(uri);
-                    BufferedReader br=new BufferedReader(new InputStreamReader(is,"UTF-8"))){
-                    StringBuilder sb=new StringBuilder(); String line;
-                    while((line=br.readLine())!=null) sb.append(line);
-                    text=sb.toString();
-                }catch(Exception ignored){}
-            }
-            final String ft=text;
+            // Single slot file, or an old timestamp backup if that is
+            // newer / the single file is unreadable.
+            final String ft=BackupUtil.readLatestBackupJson(this);
             handler.post(()->{
                 if(ft==null||BackupUtil.validateBackupJson(ft)!=null){
                     new AlertDialog.Builder(this,dialogStyle())
@@ -4265,14 +4258,16 @@ public class MainActivity extends Activity {
             try(InputStream is=getContentResolver().openInputStream(uri);
                 BufferedReader br=new BufferedReader(new InputStreamReader(is,"UTF-8"))){
                 StringBuilder sb=new StringBuilder(); String line;
-                while((line=br.readLine())!=null) sb.append(line);
-                String error=BackupUtil.validateBackupJson(sb.toString());
+                while((line=br.readLine())!=null) sb.append(line).append('\n');
+                String inner=BackupUtil.extractBestBackupJson(sb.toString());
+                String error=inner==null
+                        ?BackupUtil.validateBackupJson(sb.toString()):null;
                 if(error!=null){
                     infoDialog(t("Backup ফিরিয়ে আনা যাবে না","Cannot restore this backup"),
                         t("এই ফাইলটি My Step Counter-এর ঠিকঠাক Backup নয়, তাই কিছুই বদলানো হয়নি। কারণ: ",
                             "This file is not a valid My Step Counter backup, so nothing was changed. Reason: ")
                         +error);
-                }else confirmRestore(new JSONObject(sb.toString()));
+                }else confirmRestore(new JSONObject(inner));
             }catch(Exception e){
                 Toast.makeText(this,t("এই ফাইল থেকে Backup আনা যায়নি।","Could not import this file."),Toast.LENGTH_LONG).show();
             }
